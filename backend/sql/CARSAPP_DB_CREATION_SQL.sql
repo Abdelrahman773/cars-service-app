@@ -54,7 +54,7 @@ CREATE TABLE Location  (
     unit_number INT NOT NULL,
     City VARCHAR(20) NOT NULL,
     area VARCHAR(30) NOT NULL,
-    center_id INT NOT NULL
+    center_id INT NOT NULL,
     FOREIGN KEY (center_id) REFERENCES Service_Center(center_id)
 );
 
