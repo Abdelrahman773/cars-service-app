@@ -1,0 +1,1671 @@
+/* =====================================================================
+   ADMIN PART (Person 4)
+   Admin accounts, platform management, commission, complaints,
+   dashboard statistics.
+
+   RUN ORDER:
+     1) CREATE DATABASE carsserivcedb (first lines of CARSAPP_DB_CREATION_SQL.sql)
+     2) store_owner_part_all_clean.sql   (creates the new table shapes + seed)
+     3) admin_part.sql                   (this file)
+
+   Every change here is "add only if missing", so running this file
+   twice is safe and it does not break the other parts.
+   ===================================================================== */
+
+USE carsserivcedb;
+GO
+
+SET NOCOUNT ON;
+GO
+
+/* ---------------------------------------------------------------------
+   0) Safety check: this file needs the NEW Booking / Service_Provider
+      shape from store_owner_part_all_clean.sql. If the old shape is
+      there, stop here instead of failing halfway.
+   --------------------------------------------------------------------- */
+IF COL_LENGTH(N'dbo.Booking', N'platform_commission') IS NULL
+   OR COL_LENGTH(N'dbo.Booking', N'customer_id') IS NULL
+   OR COL_LENGTH(N'dbo.Service_Provider', N'approval_status') IS NULL
+BEGIN
+    RAISERROR(N'admin_part.sql: Booking / Service_Provider still have the OLD shape. Run store_owner_part_all_clean.sql on a fresh database first. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END;
+GO
+
+
+/* =====================================================================
+   1) SCHEMA ADDITIONS (only if missing)
+   ===================================================================== */
+
+-- 1.1 Administrator: password, super-admin flag, active flag, dates
+IF COL_LENGTH(N'dbo.Administrator', N'password_hash') IS NULL
+    ALTER TABLE dbo.Administrator ADD password_hash VARCHAR(255) NULL;
+IF COL_LENGTH(N'dbo.Administrator', N'is_super_admin') IS NULL
+    ALTER TABLE dbo.Administrator ADD is_super_admin BIT NOT NULL
+        CONSTRAINT DF_Administrator_super DEFAULT (0);
+IF COL_LENGTH(N'dbo.Administrator', N'is_active') IS NULL
+    ALTER TABLE dbo.Administrator ADD is_active BIT NOT NULL
+        CONSTRAINT DF_Administrator_active DEFAULT (1);
+IF COL_LENGTH(N'dbo.Administrator', N'created_at') IS NULL
+    ALTER TABLE dbo.Administrator ADD created_at DATETIME2(0) NOT NULL
+        CONSTRAINT DF_Administrator_created DEFAULT (SYSDATETIME());
+IF COL_LENGTH(N'dbo.Administrator', N'updated_at') IS NULL
+    ALTER TABLE dbo.Administrator ADD updated_at DATETIME2(0) NOT NULL
+        CONSTRAINT DF_Administrator_updated DEFAULT (SYSDATETIME());
+GO
+
+-- 1.2 Customer: password, soft delete, sign-up date, login lock
+IF COL_LENGTH(N'dbo.Customer', N'password_hash') IS NULL
+    ALTER TABLE dbo.Customer ADD password_hash VARCHAR(255) NULL;
+IF COL_LENGTH(N'dbo.Customer', N'is_deleted') IS NULL
+    ALTER TABLE dbo.Customer ADD is_deleted BIT NOT NULL
+        CONSTRAINT DF_Customer_deleted DEFAULT (0);
+IF COL_LENGTH(N'dbo.Customer', N'deleted_at') IS NULL
+    ALTER TABLE dbo.Customer ADD deleted_at DATETIME2(0) NULL;
+IF COL_LENGTH(N'dbo.Customer', N'created_at') IS NULL
+    ALTER TABLE dbo.Customer ADD created_at DATETIME2(0) NOT NULL
+        CONSTRAINT DF_Customer_created DEFAULT (SYSDATETIME());
+IF COL_LENGTH(N'dbo.Customer', N'failed_login_attempts') IS NULL
+    ALTER TABLE dbo.Customer ADD failed_login_attempts INT NOT NULL
+        CONSTRAINT DF_Customer_failed DEFAULT (0);
+IF COL_LENGTH(N'dbo.Customer', N'locked_until') IS NULL
+    ALTER TABLE dbo.Customer ADD locked_until DATETIME2(0) NULL;
+GO
+
+-- 1.3 Service_Provider: add "Suspended" status + suspension info
+IF COL_LENGTH(N'dbo.Service_Provider', N'suspension_reason') IS NULL
+    ALTER TABLE dbo.Service_Provider ADD suspension_reason NVARCHAR(300) NULL;
+IF COL_LENGTH(N'dbo.Service_Provider', N'suspended_at') IS NULL
+    ALTER TABLE dbo.Service_Provider ADD suspended_at DATETIME2(0) NULL;
+
+IF EXISTS (SELECT 1 FROM sys.check_constraints
+           WHERE name = N'CK_Service_Provider_status'
+             AND definition NOT LIKE N'%Suspended%')
+    ALTER TABLE dbo.Service_Provider DROP CONSTRAINT CK_Service_Provider_status;
+
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Service_Provider_status')
+    ALTER TABLE dbo.Service_Provider ADD CONSTRAINT CK_Service_Provider_status
+        CHECK (approval_status IN ('Pending', 'Approved', 'Rejected', 'Suspended'));
+GO
+
+-- 1.4 Booking: the commission percentage used for this booking
+IF COL_LENGTH(N'dbo.Booking', N'commission_rate') IS NULL
+    ALTER TABLE dbo.Booking ADD commission_rate DECIMAL(5,2) NULL;
+GO
+
+-- 1.5 Complaint: create it if missing, otherwise add the new columns
+IF OBJECT_ID(N'dbo.Complaint', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Complaint (
+        complaint_id          INT IDENTITY(1,1) NOT NULL
+            CONSTRAINT PK_Complaint PRIMARY KEY,
+        complaint_status      VARCHAR(30) NOT NULL
+            CONSTRAINT DF_Complaint_status DEFAULT ('Open'),
+        complain_description  NVARCHAR(MAX) NULL,
+        customer_id           INT NOT NULL,
+        CONSTRAINT FK_Complaint_Customer
+            FOREIGN KEY (customer_id) REFERENCES dbo.Customer (customer_id)
+    );
+END;
+
+IF COL_LENGTH(N'dbo.Complaint', N'booking_id') IS NULL
+    ALTER TABLE dbo.Complaint ADD booking_id INT NULL;
+IF COL_LENGTH(N'dbo.Complaint', N'resolution_note') IS NULL
+    ALTER TABLE dbo.Complaint ADD resolution_note NVARCHAR(500) NULL;
+IF COL_LENGTH(N'dbo.Complaint', N'resolved_by') IS NULL
+    ALTER TABLE dbo.Complaint ADD resolved_by INT NULL;
+IF COL_LENGTH(N'dbo.Complaint', N'resolved_at') IS NULL
+    ALTER TABLE dbo.Complaint ADD resolved_at DATETIME2(0) NULL;
+IF COL_LENGTH(N'dbo.Complaint', N'created_at') IS NULL
+    ALTER TABLE dbo.Complaint ADD created_at DATETIME2(0) NOT NULL
+        CONSTRAINT DF_Complaint_created DEFAULT (SYSDATETIME());
+IF COL_LENGTH(N'dbo.Complaint', N'updated_at') IS NULL
+    ALTER TABLE dbo.Complaint ADD updated_at DATETIME2(0) NOT NULL
+        CONSTRAINT DF_Complaint_updated DEFAULT (SYSDATETIME());
+GO
+
+IF OBJECT_ID(N'dbo.FK_Complaint_Booking', N'F') IS NULL
+    ALTER TABLE dbo.Complaint ADD CONSTRAINT FK_Complaint_Booking
+        FOREIGN KEY (booking_id) REFERENCES dbo.Booking (booking_id);
+IF OBJECT_ID(N'dbo.FK_Complaint_ResolvedBy', N'F') IS NULL
+    ALTER TABLE dbo.Complaint ADD CONSTRAINT FK_Complaint_ResolvedBy
+        FOREIGN KEY (resolved_by) REFERENCES dbo.Administrator (administrator_id);
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Complaint_status')
+   AND NOT EXISTS (SELECT 1 FROM dbo.Complaint
+                   WHERE complaint_status NOT IN ('Open', 'In Review', 'Resolved'))
+    ALTER TABLE dbo.Complaint ADD CONSTRAINT CK_Complaint_status
+        CHECK (complaint_status IN ('Open', 'In Review', 'Resolved'));
+GO
+
+-- 1.6 Notification: create it if missing; allow notifications for store owners
+IF OBJECT_ID(N'dbo.Notification', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Notification (
+        notification_id       INT IDENTITY(1,1) NOT NULL
+            CONSTRAINT PK_Notification PRIMARY KEY,
+        recipient_id          INT NULL,
+        notification_message  NVARCHAR(MAX) NULL,
+        notification_status   VARCHAR(30) NULL,
+        notification_date     DATETIME NOT NULL
+            CONSTRAINT DF_Notification_date DEFAULT (GETDATE()),
+        customer_id           INT NULL,
+        CONSTRAINT FK_Notification_Customer
+            FOREIGN KEY (customer_id) REFERENCES dbo.Customer (customer_id)
+    );
+END;
+
+-- old table: customer_id was NOT NULL, message was VARCHAR (no Arabic)
+IF COLUMNPROPERTY(OBJECT_ID(N'dbo.Notification'), N'customer_id', 'AllowsNull') = 0
+    ALTER TABLE dbo.Notification ALTER COLUMN customer_id INT NULL;
+IF EXISTS (SELECT 1 FROM sys.columns
+           WHERE object_id = OBJECT_ID(N'dbo.Notification')
+             AND name = N'notification_message'
+             AND system_type_id = TYPE_ID(N'varchar'))
+    ALTER TABLE dbo.Notification ALTER COLUMN notification_message NVARCHAR(MAX) NULL;
+
+IF COL_LENGTH(N'dbo.Notification', N'recipient_type') IS NULL
+    ALTER TABLE dbo.Notification ADD recipient_type VARCHAR(20) NOT NULL
+        CONSTRAINT DF_Notification_recipient_type DEFAULT ('Customer');
+IF COL_LENGTH(N'dbo.Notification', N'provider_id') IS NULL
+    ALTER TABLE dbo.Notification ADD provider_id INT NULL;
+GO
+
+IF OBJECT_ID(N'dbo.FK_Notification_Provider', N'F') IS NULL
+    ALTER TABLE dbo.Notification ADD CONSTRAINT FK_Notification_Provider
+        FOREIGN KEY (provider_id) REFERENCES dbo.Service_Provider (provider_id);
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Notification_recipient')
+    ALTER TABLE dbo.Notification ADD CONSTRAINT CK_Notification_recipient
+        CHECK (   (recipient_type = 'Customer' AND customer_id IS NOT NULL)
+               OR (recipient_type = 'Provider' AND provider_id IS NOT NULL)
+               OR  recipient_type = 'Admin');
+GO
+
+-- 1.7 Customer <-> Administrator contact table (create if missing)
+IF OBJECT_ID(N'dbo.Customer_Contacts_Administrator', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Customer_Contacts_Administrator (
+        administrator_id INT NOT NULL,
+        customer_id      INT NOT NULL,
+        CONSTRAINT PK_Customer_Contacts_Administrator PRIMARY KEY (administrator_id, customer_id),
+        CONSTRAINT FK_CCA_Administrator
+            FOREIGN KEY (administrator_id) REFERENCES dbo.Administrator (administrator_id),
+        CONSTRAINT FK_CCA_Customer
+            FOREIGN KEY (customer_id) REFERENCES dbo.Customer (customer_id)
+    );
+END;
+GO
+
+
+/* =====================================================================
+   2) NEW TABLES
+   ===================================================================== */
+
+-- 2.1 Commission rate history. The current rate is the newest row.
+--     Old bookings keep the rate saved in Booking.commission_rate.
+IF OBJECT_ID(N'dbo.Commission_Rate', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Commission_Rate (
+        rate_id          INT IDENTITY(1,1) NOT NULL
+            CONSTRAINT PK_Commission_Rate PRIMARY KEY,
+        rate_percent     DECIMAL(5,2) NOT NULL,
+        effective_from   DATETIME2(0) NOT NULL
+            CONSTRAINT DF_Commission_Rate_from DEFAULT (SYSDATETIME()),
+        set_by           INT NULL,
+        note             NVARCHAR(300) NULL,
+        CONSTRAINT FK_Commission_Rate_Admin
+            FOREIGN KEY (set_by) REFERENCES dbo.Administrator (administrator_id),
+        CONSTRAINT CK_Commission_Rate_range CHECK (rate_percent BETWEEN 0 AND 100)
+    );
+END;
+GO
+
+-- 2.2 What each admin did (approve, suspend, delete, ...)
+IF OBJECT_ID(N'dbo.Admin_Action_Log', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Admin_Action_Log (
+        log_id            INT IDENTITY(1,1) NOT NULL
+            CONSTRAINT PK_Admin_Action_Log PRIMARY KEY,
+        administrator_id  INT NULL,
+        action_name       VARCHAR(50) NOT NULL,
+        target_type       VARCHAR(30) NULL,
+        target_id         INT NULL,
+        details           NVARCHAR(500) NULL,
+        created_at        DATETIME2(0) NOT NULL
+            CONSTRAINT DF_Admin_Action_Log_created DEFAULT (SYSDATETIME()),
+        CONSTRAINT FK_Admin_Action_Log_Admin
+            FOREIGN KEY (administrator_id) REFERENCES dbo.Administrator (administrator_id)
+    );
+END;
+GO
+
+-- 2.3 Indexes for the admin screens
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Complaint_status'
+               AND object_id = OBJECT_ID(N'dbo.Complaint'))
+    CREATE INDEX IX_Complaint_status ON dbo.Complaint (complaint_status, created_at);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Booking_completed'
+               AND object_id = OBJECT_ID(N'dbo.Booking'))
+    CREATE INDEX IX_Booking_completed ON dbo.Booking (status, completed_at);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Notification_provider'
+               AND object_id = OBJECT_ID(N'dbo.Notification'))
+    CREATE INDEX IX_Notification_provider ON dbo.Notification (provider_id);
+GO
+
+
+/* =====================================================================
+   3) HELPER FUNCTIONS
+   ===================================================================== */
+
+CREATE OR ALTER FUNCTION dbo.fn_Admin_IsActive (@administrator_id INT)
+RETURNS BIT
+AS
+BEGIN
+    RETURN CASE WHEN EXISTS (SELECT 1 FROM dbo.Administrator
+                             WHERE administrator_id = @administrator_id AND is_active = 1)
+                THEN 1 ELSE 0 END;
+END;
+GO
+
+CREATE OR ALTER FUNCTION dbo.fn_Admin_IsSuper (@administrator_id INT)
+RETURNS BIT
+AS
+BEGIN
+    RETURN CASE WHEN EXISTS (SELECT 1 FROM dbo.Administrator
+                             WHERE administrator_id = @administrator_id
+                               AND is_active = 1 AND is_super_admin = 1)
+                THEN 1 ELSE 0 END;
+END;
+GO
+
+CREATE OR ALTER FUNCTION dbo.fn_CurrentCommissionRate ()
+RETURNS DECIMAL(5,2)
+AS
+BEGIN
+    RETURN ISNULL((SELECT TOP (1) rate_percent
+                   FROM dbo.Commission_Rate
+                   WHERE effective_from <= SYSDATETIME()
+                   ORDER BY effective_from DESC, rate_id DESC), 0);
+END;
+GO
+
+
+/* =====================================================================
+   4) SEED DATA FOR THE ADMIN PART (runs once)
+   ===================================================================== */
+IF NOT EXISTS (SELECT 1 FROM dbo.Commission_Rate)
+BEGIN
+    DECLARE @hash VARCHAR(255) = '$2b$10$uIkqN.jQszNrd9iUD.LA2uIAmesm6DVZYNWGUQI/oIW/FWmSTAHn6';
+    DECLARE @now  DATETIME2(0) = SYSDATETIME();
+    DECLARE @super_id INT = (SELECT MIN(administrator_id) FROM dbo.Administrator);
+
+    -- admins: same test password hash as the store owners, first admin is the super admin
+    UPDATE dbo.Administrator SET password_hash = @hash WHERE password_hash IS NULL;
+    UPDATE dbo.Administrator SET is_super_admin = 1 WHERE administrator_id = @super_id;
+
+    -- starting commission: 10% (matches the store owner seed bookings)
+    INSERT INTO dbo.Commission_Rate (rate_percent, effective_from, set_by, note)
+    VALUES (10.00, DATEADD(DAY, -60, @now), @super_id, N'Initial platform commission');
+
+    -- save the rate on the bookings that already exist
+    UPDATE dbo.Booking
+       SET commission_rate = CASE WHEN price > 0
+                                  THEN CAST(platform_commission * 100.0 / price AS DECIMAL(5,2))
+                                  ELSE 10.00 END
+     WHERE commission_rate IS NULL;
+
+    -- spread sign-up dates so "new customers" stats show something
+    UPDATE dbo.Customer
+       SET created_at = DATEADD(DAY, -((customer_id % 8) * 7 + 3), @now);
+
+    -- one locked customer to try "unlock account"
+    UPDATE dbo.Customer
+       SET failed_login_attempts = 5, locked_until = DATEADD(DAY, 1, @now)
+     WHERE customer_id = (SELECT MAX(customer_id) FROM dbo.Customer);
+
+    -- complaints linked to real bookings
+    IF NOT EXISTS (SELECT 1 FROM dbo.Complaint WHERE booking_id IS NOT NULL)
+    BEGIN
+        INSERT INTO dbo.Complaint (complaint_status, complain_description, customer_id, booking_id, created_at, updated_at)
+        SELECT v.complaint_status, v.complain_description, b.customer_id, b.booking_id,
+               DATEADD(DAY, v.days_ago, @now), DATEADD(DAY, v.days_ago, @now)
+        FROM (VALUES
+                (4,  'Open',      N'I waited more than 20 minutes after my slot time.',        -2),
+                (8,  'In Review', N'I was charged more than the price shown in the app.',       -5),
+                (10, 'Open',      N'I found a scratch on the door after the wash.',              -1),
+                (3,  'Open',      N'The service is taking much longer than the stated time.',    0)
+             ) AS v (booking_id, complaint_status, complain_description, days_ago)
+        JOIN dbo.Booking AS b ON b.booking_id = v.booking_id;
+
+        INSERT INTO dbo.Complaint (complaint_status, complain_description, customer_id, booking_id,
+                                   resolution_note, resolved_by, resolved_at, created_at, updated_at)
+        SELECT 'Resolved', N'The mechanic was rude on the phone.', b.customer_id, b.booking_id,
+               N'We talked to the store owner and the customer got an apology call.', @super_id,
+               DATEADD(DAY, -6, @now), DATEADD(DAY, -8, @now), DATEADD(DAY, -6, @now)
+        FROM dbo.Booking AS b
+        WHERE b.booking_id = 2;
+    END;
+
+    -- customers who contacted an admin
+    IF NOT EXISTS (SELECT 1 FROM dbo.Customer_Contacts_Administrator)
+        INSERT INTO dbo.Customer_Contacts_Administrator (administrator_id, customer_id)
+        SELECT a.administrator_id, c.customer_id
+        FROM dbo.Administrator AS a
+        JOIN dbo.Customer AS c
+          ON c.customer_id % 2 = a.administrator_id % 2
+        WHERE c.customer_id <= 4;
+END;
+GO
+
+
+/* =====================================================================
+   5) STORED PROCEDURES
+   Every procedure takes @acting_admin_id = the admin who is logged in.
+   Actions return one row: success (1/0) + reason, like the store owner part.
+   ===================================================================== */
+
+/* ---------------- 5.1 Admin accounts ---------------- */
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_Login
+    @email         VARCHAR(150),
+    @password_hash VARCHAR(255)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT administrator_id, addmin_name AS admin_name, email,
+           is_super_admin, created_at
+    FROM dbo.Administrator
+    WHERE email = LOWER(LTRIM(RTRIM(@email)))
+      AND password_hash = @password_hash
+      AND is_active = 1;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_Create
+    @acting_admin_id INT,
+    @admin_name      VARCHAR(100),
+    @email           VARCHAR(150),
+    @password_hash   VARCHAR(255),
+    @is_super_admin  BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsSuper(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_SUPER_ADMIN' AS reason, CAST(NULL AS INT) AS administrator_id;
+        RETURN;
+    END
+
+    SET @email = LOWER(LTRIM(RTRIM(@email)));
+
+    IF @admin_name IS NULL OR LTRIM(RTRIM(@admin_name)) = ''
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NAME_REQUIRED' AS reason, CAST(NULL AS INT) AS administrator_id;
+        RETURN;
+    END
+
+    IF @password_hash IS NULL OR @password_hash = ''
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'PASSWORD_REQUIRED' AS reason, CAST(NULL AS INT) AS administrator_id;
+        RETURN;
+    END
+
+    IF EXISTS (SELECT 1 FROM dbo.Administrator WHERE email = @email)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'EMAIL_TAKEN' AS reason, CAST(NULL AS INT) AS administrator_id;
+        RETURN;
+    END
+
+    INSERT INTO dbo.Administrator (addmin_name, email, password_hash, is_super_admin, is_active, created_at, updated_at)
+    VALUES (@admin_name, @email, @password_hash, ISNULL(@is_super_admin, 0), 1, SYSDATETIME(), SYSDATETIME());
+
+    DECLARE @new_id INT = CAST(SCOPE_IDENTITY() AS INT);
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, target_id, details)
+    VALUES (@acting_admin_id, 'CREATE_ADMIN', 'Administrator', @new_id, @email);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason, @new_id AS administrator_id;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_List
+    @acting_admin_id INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    SELECT administrator_id, addmin_name AS admin_name, email,
+           is_super_admin, is_active, created_at, updated_at
+    FROM dbo.Administrator
+    ORDER BY is_active DESC, is_super_admin DESC, addmin_name;
+END;
+GO
+
+-- an admin can edit himself; a super admin can edit anyone
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_UpdateProfile
+    @acting_admin_id  INT,
+    @administrator_id INT,
+    @admin_name       VARCHAR(100),
+    @email            VARCHAR(150)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+       OR (@acting_admin_id <> @administrator_id AND dbo.fn_Admin_IsSuper(@acting_admin_id) = 0)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Administrator WHERE administrator_id = @administrator_id)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'UNKNOWN_ADMIN' AS reason;
+        RETURN;
+    END
+
+    SET @email = LOWER(LTRIM(RTRIM(@email)));
+
+    IF @admin_name IS NULL OR LTRIM(RTRIM(@admin_name)) = ''
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NAME_REQUIRED' AS reason;
+        RETURN;
+    END
+
+    IF EXISTS (SELECT 1 FROM dbo.Administrator
+               WHERE email = @email AND administrator_id <> @administrator_id)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'EMAIL_TAKEN' AS reason;
+        RETURN;
+    END
+
+    UPDATE dbo.Administrator
+       SET addmin_name = @admin_name, email = @email, updated_at = SYSDATETIME()
+     WHERE administrator_id = @administrator_id;
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+-- super admin only: turn another admin on / off
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_SetActive
+    @acting_admin_id  INT,
+    @administrator_id INT,
+    @is_active        BIT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsSuper(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_SUPER_ADMIN' AS reason;
+        RETURN;
+    END
+
+    IF @acting_admin_id = @administrator_id
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'CANNOT_CHANGE_SELF' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Administrator WHERE administrator_id = @administrator_id)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'UNKNOWN_ADMIN' AS reason;
+        RETURN;
+    END
+
+    UPDATE dbo.Administrator
+       SET is_active = @is_active, updated_at = SYSDATETIME()
+     WHERE administrator_id = @administrator_id;
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, target_id)
+    VALUES (@acting_admin_id, CASE WHEN @is_active = 1 THEN 'ACTIVATE_ADMIN' ELSE 'DEACTIVATE_ADMIN' END,
+            'Administrator', @administrator_id);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+-- open an account that was locked after too many wrong passwords
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_UnlockCustomer
+    @acting_admin_id INT,
+    @customer_id     INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Customer WHERE customer_id = @customer_id)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'UNKNOWN_CUSTOMER' AS reason;
+        RETURN;
+    END
+
+    UPDATE dbo.Customer
+       SET failed_login_attempts = 0, locked_until = NULL
+     WHERE customer_id = @customer_id;
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, target_id)
+    VALUES (@acting_admin_id, 'UNLOCK_CUSTOMER', 'Customer', @customer_id);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+
+/* ---------------- 5.2 Platform management ---------------- */
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_ListCustomers
+    @acting_admin_id INT,
+    @search          NVARCHAR(100) = NULL,
+    @include_deleted BIT = 0,
+    @page            INT = 1,
+    @page_size       INT = 20
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF @page IS NULL OR @page < 1 SET @page = 1;
+    IF @page_size IS NULL OR @page_size NOT BETWEEN 1 AND 100 SET @page_size = 20;
+    IF LTRIM(RTRIM(@search)) = '' SET @search = NULL;
+
+    SELECT c.customer_id, c.name, c.email, c.phone_number, c.created_at,
+           c.is_deleted, c.deleted_at, c.failed_login_attempts, c.locked_until,
+           CAST(CASE WHEN c.locked_until > SYSDATETIME() THEN 1 ELSE 0 END AS BIT) AS is_locked,
+           (SELECT COUNT(*) FROM dbo.Vehicle AS v WHERE v.customer_id = c.customer_id) AS vehicles_count,
+           (SELECT COUNT(*) FROM dbo.Booking AS b
+             WHERE b.customer_id = c.customer_id AND b.is_deleted = 0) AS bookings_count,
+           COUNT(*) OVER () AS total_count
+    FROM dbo.Customer AS c
+    WHERE (@include_deleted = 1 OR c.is_deleted = 0)
+      AND (@search IS NULL
+           OR c.name LIKE '%' + @search + '%'
+           OR c.email LIKE '%' + @search + '%'
+           OR c.phone_number LIKE '%' + @search + '%')
+    ORDER BY c.created_at DESC, c.customer_id DESC
+    OFFSET (@page - 1) * @page_size ROWS
+    FETCH NEXT @page_size ROWS ONLY;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_GetCustomerBookings
+    @acting_admin_id INT,
+    @customer_id     INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    SELECT b.booking_id, b.status, b.scheduled_date, b.scheduled_time,
+           b.price, b.commission_rate, b.platform_commission,
+           b.price - b.platform_commission AS provider_earnings,
+           b.created_at, b.completed_at, b.rejection_reason,
+           s.name AS service_name, p.provider_id, p.service_name AS provider_name,
+           sc.center_name, v.brand + ' ' + v.model AS vehicle, v.vehicle_number
+    FROM dbo.Booking AS b
+    JOIN dbo.Service AS s           ON s.service_id = b.service_id
+    JOIN dbo.Service_Provider AS p  ON p.provider_id = b.provider_id
+    JOIN dbo.Service_Center AS sc   ON sc.center_id = b.center_id
+    JOIN dbo.Vehicle AS v           ON v.vehicle_id = b.vehicle_id
+    WHERE b.customer_id = @customer_id
+      AND b.is_deleted = 0
+    ORDER BY b.scheduled_date DESC, b.scheduled_time DESC;
+END;
+GO
+
+-- soft delete: the row stays so the booking history stays correct
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_SoftDeleteCustomer
+    @acting_admin_id INT,
+    @customer_id     INT,
+    @reason          NVARCHAR(300) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Customer WHERE customer_id = @customer_id)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'UNKNOWN_CUSTOMER' AS reason;
+        RETURN;
+    END
+
+    IF EXISTS (SELECT 1 FROM dbo.Customer WHERE customer_id = @customer_id AND is_deleted = 1)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'ALREADY_DELETED' AS reason;
+        RETURN;
+    END
+
+    IF EXISTS (SELECT 1 FROM dbo.Booking
+               WHERE customer_id = @customer_id AND is_deleted = 0
+                 AND status IN ('Pending', 'Accepted', 'In Progress'))
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'HAS_ACTIVE_BOOKINGS' AS reason;
+        RETURN;
+    END
+
+    UPDATE dbo.Customer
+       SET is_deleted = 1, deleted_at = SYSDATETIME()
+     WHERE customer_id = @customer_id;
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, target_id, details)
+    VALUES (@acting_admin_id, 'DELETE_CUSTOMER', 'Customer', @customer_id, @reason);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_RestoreCustomer
+    @acting_admin_id INT,
+    @customer_id     INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Customer WHERE customer_id = @customer_id AND is_deleted = 1)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_DELETED' AS reason;
+        RETURN;
+    END
+
+    UPDATE dbo.Customer
+       SET is_deleted = 0, deleted_at = NULL
+     WHERE customer_id = @customer_id;
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, target_id)
+    VALUES (@acting_admin_id, 'RESTORE_CUSTOMER', 'Customer', @customer_id);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+-- @status: NULL = all, or Pending / Approved / Rejected / Suspended
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_ListProviders
+    @acting_admin_id INT,
+    @status          VARCHAR(20) = NULL,
+    @search          NVARCHAR(100) = NULL,
+    @page            INT = 1,
+    @page_size       INT = 20
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF @page IS NULL OR @page < 1 SET @page = 1;
+    IF @page_size IS NULL OR @page_size NOT BETWEEN 1 AND 100 SET @page_size = 20;
+    IF LTRIM(RTRIM(@search)) = '' SET @search = NULL;
+
+    SELECT p.provider_id, p.service_name AS provider_name, p.email, p.phone_number,
+           p.service_address, c.Company_name AS category_name,
+           p.approval_status, p.rejection_reason, p.suspension_reason,
+           p.approved_at, p.suspended_at, p.created_at,
+           (SELECT COUNT(*) FROM dbo.Service_Center AS sc
+             WHERE sc.provider_id = p.provider_id AND sc.is_active = 1) AS active_centers,
+           (SELECT COUNT(*) FROM dbo.Service AS s
+             WHERE s.provider_id = p.provider_id AND s.is_active = 1) AS active_services,
+           (SELECT COUNT(*) FROM dbo.Booking AS b
+             WHERE b.provider_id = p.provider_id AND b.status = 'Completed' AND b.is_deleted = 0) AS completed_bookings,
+           (SELECT CAST(ISNULL(AVG(CAST(r.rating AS DECIMAL(4,2))), 0) AS DECIMAL(3,2))
+              FROM dbo.Review AS r WHERE r.provider_id = p.provider_id) AS average_rating,
+           COUNT(*) OVER () AS total_count
+    FROM dbo.Service_Provider AS p
+    JOIN dbo.Service_Category AS c ON c.Category_id = p.category_id
+    WHERE p.is_deleted = 0
+      AND (@status IS NULL OR p.approval_status = @status)
+      AND (@search IS NULL
+           OR p.service_name LIKE '%' + @search + '%'
+           OR p.email LIKE '%' + @search + '%')
+    ORDER BY CASE p.approval_status WHEN 'Pending' THEN 0 WHEN 'Suspended' THEN 1 ELSE 2 END,
+             p.created_at DESC
+    OFFSET (@page - 1) * @page_size ROWS
+    FETCH NEXT @page_size ROWS ONLY;
+END;
+GO
+
+-- approve / reject already exist in the store owner part
+-- (usp_Admin_ApproveStoreOwner, usp_Admin_RejectStoreOwner)
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_SuspendProvider
+    @acting_admin_id INT,
+    @provider_id     INT,
+    @reason          NVARCHAR(300)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF @reason IS NULL OR LTRIM(RTRIM(@reason)) = ''
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'REASON_REQUIRED' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Service_Provider WHERE provider_id = @provider_id AND is_deleted = 0)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'UNKNOWN_PROVIDER' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Service_Provider
+                   WHERE provider_id = @provider_id AND approval_status = 'Approved')
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'INVALID_STATE' AS reason;
+        RETURN;
+    END
+
+    UPDATE dbo.Service_Provider
+       SET approval_status = 'Suspended', suspension_reason = @reason,
+           suspended_at = SYSDATETIME(), updated_at = SYSDATETIME()
+     WHERE provider_id = @provider_id;
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, target_id, details)
+    VALUES (@acting_admin_id, 'SUSPEND_PROVIDER', 'Provider', @provider_id, @reason);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_ReactivateProvider
+    @acting_admin_id INT,
+    @provider_id     INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Service_Provider
+                   WHERE provider_id = @provider_id AND approval_status = 'Suspended' AND is_deleted = 0)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'INVALID_STATE' AS reason;
+        RETURN;
+    END
+
+    UPDATE dbo.Service_Provider
+       SET approval_status = 'Approved', suspension_reason = NULL,
+           suspended_at = NULL, updated_at = SYSDATETIME()
+     WHERE provider_id = @provider_id;
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, target_id)
+    VALUES (@acting_admin_id, 'REACTIVATE_PROVIDER', 'Provider', @provider_id);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+-- all bookings on the platform; every filter is optional
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_ListBookings
+    @acting_admin_id INT,
+    @status          VARCHAR(20) = NULL,
+    @provider_id     INT = NULL,
+    @from_date       DATE = NULL,
+    @to_date         DATE = NULL,
+    @page            INT = 1,
+    @page_size       INT = 20
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF @page IS NULL OR @page < 1 SET @page = 1;
+    IF @page_size IS NULL OR @page_size NOT BETWEEN 1 AND 100 SET @page_size = 20;
+
+    SELECT b.booking_id, b.status, b.scheduled_date, b.scheduled_time,
+           b.price, b.commission_rate, b.platform_commission,
+           b.price - b.platform_commission AS provider_earnings,
+           b.created_at, b.completed_at,
+           cu.customer_id, cu.name AS customer_name,
+           p.provider_id, p.service_name AS provider_name,
+           s.name AS service_name, sc.center_name,
+           COUNT(*) OVER () AS total_count
+    FROM dbo.Booking AS b
+    JOIN dbo.Customer AS cu         ON cu.customer_id = b.customer_id
+    JOIN dbo.Service_Provider AS p  ON p.provider_id = b.provider_id
+    JOIN dbo.Service AS s           ON s.service_id = b.service_id
+    JOIN dbo.Service_Center AS sc   ON sc.center_id = b.center_id
+    WHERE b.is_deleted = 0
+      AND (@status IS NULL OR b.status = @status)
+      AND (@provider_id IS NULL OR b.provider_id = @provider_id)
+      AND (@from_date IS NULL OR b.scheduled_date >= @from_date)
+      AND (@to_date IS NULL OR b.scheduled_date <= @to_date)
+    ORDER BY b.scheduled_date DESC, b.scheduled_time DESC
+    OFFSET (@page - 1) * @page_size ROWS
+    FETCH NEXT @page_size ROWS ONLY;
+END;
+GO
+
+-- record that a customer contacted the logged-in admin
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_RecordCustomerContact
+    @acting_admin_id INT,
+    @customer_id     INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Customer WHERE customer_id = @customer_id)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'UNKNOWN_CUSTOMER' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Customer_Contacts_Administrator
+                   WHERE administrator_id = @acting_admin_id AND customer_id = @customer_id)
+        INSERT INTO dbo.Customer_Contacts_Administrator (administrator_id, customer_id)
+        VALUES (@acting_admin_id, @customer_id);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+-- @administrator_id NULL = the logged-in admin
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_ListContacts
+    @acting_admin_id  INT,
+    @administrator_id INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    SET @administrator_id = ISNULL(@administrator_id, @acting_admin_id);
+
+    SELECT cca.administrator_id, a.addmin_name AS admin_name,
+           c.customer_id, c.name AS customer_name, c.email, c.phone_number
+    FROM dbo.Customer_Contacts_Administrator AS cca
+    JOIN dbo.Administrator AS a ON a.administrator_id = cca.administrator_id
+    JOIN dbo.Customer AS c      ON c.customer_id = cca.customer_id
+    WHERE cca.administrator_id = @administrator_id
+    ORDER BY c.name;
+END;
+GO
+
+
+/* ---------------- 5.3 Commission ---------------- */
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_GetCommissionRate
+    @acting_admin_id INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    SELECT TOP (1) r.rate_percent AS current_rate, r.effective_from,
+           a.addmin_name AS set_by_name, r.note
+    FROM dbo.Commission_Rate AS r
+    LEFT JOIN dbo.Administrator AS a ON a.administrator_id = r.set_by
+    WHERE r.effective_from <= SYSDATETIME()
+    ORDER BY r.effective_from DESC, r.rate_id DESC;
+END;
+GO
+
+-- super admin only. Applies to NEW bookings only; old bookings keep their rate.
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_SetCommissionRate
+    @acting_admin_id INT,
+    @rate_percent    DECIMAL(5,2),
+    @note            NVARCHAR(300) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsSuper(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_SUPER_ADMIN' AS reason;
+        RETURN;
+    END
+
+    IF @rate_percent IS NULL OR @rate_percent < 0 OR @rate_percent > 100
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'INVALID_RATE' AS reason;
+        RETURN;
+    END
+
+    INSERT INTO dbo.Commission_Rate (rate_percent, effective_from, set_by, note)
+    VALUES (@rate_percent, SYSDATETIME(), @acting_admin_id, @note);
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, details)
+    VALUES (@acting_admin_id, 'SET_COMMISSION', 'Commission',
+            CAST(@rate_percent AS NVARCHAR(10)) + N'%');
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_GetCommissionHistory
+    @acting_admin_id INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    SELECT r.rate_id, r.rate_percent, r.effective_from,
+           a.addmin_name AS set_by_name, r.note
+    FROM dbo.Commission_Rate AS r
+    LEFT JOIN dbo.Administrator AS a ON a.administrator_id = r.set_by
+    ORDER BY r.effective_from DESC, r.rate_id DESC;
+END;
+GO
+
+-- platform share and store share of one booking
+-- (counted in reports only when the booking is Completed)
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_GetBookingCommission
+    @acting_admin_id INT,
+    @booking_id      INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    SELECT b.booking_id, b.status, b.price, b.commission_rate,
+           b.platform_commission,
+           b.price - b.platform_commission AS provider_earnings,
+           CAST(CASE WHEN b.status = 'Completed' THEN 1 ELSE 0 END AS BIT) AS is_counted,
+           b.completed_at, p.provider_id, p.service_name AS provider_name
+    FROM dbo.Booking AS b
+    JOIN dbo.Service_Provider AS p ON p.provider_id = b.provider_id
+    WHERE b.booking_id = @booking_id
+      AND b.is_deleted = 0;
+END;
+GO
+
+-- total commission in a period (default: last 30 days)
+-- result 1 = totals, result 2 = per store
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_CommissionReport
+    @acting_admin_id INT,
+    @from_date       DATE = NULL,
+    @to_date         DATE = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    SET @to_date   = ISNULL(@to_date, CAST(SYSDATETIME() AS DATE));
+    SET @from_date = ISNULL(@from_date, DATEADD(DAY, -29, @to_date));
+
+    IF @from_date > @to_date
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'INVALID_RANGE' AS reason;
+        RETURN;
+    END
+
+    DECLARE @end DATETIME2(0) = DATEADD(DAY, 1, CAST(@to_date AS DATETIME2(0)));
+
+    SELECT @from_date AS from_date, @to_date AS to_date,
+           COUNT(*) AS completed_bookings,
+           ISNULL(SUM(b.price), 0) AS total_revenue,
+           ISNULL(SUM(b.platform_commission), 0) AS total_commission,
+           ISNULL(SUM(b.price - b.platform_commission), 0) AS total_provider_earnings
+    FROM dbo.Booking AS b
+    WHERE b.status = 'Completed' AND b.is_deleted = 0
+      AND b.completed_at >= @from_date AND b.completed_at < @end;
+
+    SELECT p.provider_id, p.service_name AS provider_name,
+           COUNT(*) AS completed_bookings,
+           SUM(b.price) AS revenue,
+           SUM(b.platform_commission) AS commission,
+           SUM(b.price - b.platform_commission) AS provider_earnings
+    FROM dbo.Booking AS b
+    JOIN dbo.Service_Provider AS p ON p.provider_id = b.provider_id
+    WHERE b.status = 'Completed' AND b.is_deleted = 0
+      AND b.completed_at >= @from_date AND b.completed_at < @end
+    GROUP BY p.provider_id, p.service_name
+    ORDER BY commission DESC;
+END;
+GO
+
+-- one store's earnings in a period. result 1 = summary, result 2 = bookings
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_ProviderEarningsReport
+    @acting_admin_id INT,
+    @provider_id     INT,
+    @from_date       DATE = NULL,
+    @to_date         DATE = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Service_Provider WHERE provider_id = @provider_id)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'UNKNOWN_PROVIDER' AS reason;
+        RETURN;
+    END
+
+    SET @to_date   = ISNULL(@to_date, CAST(SYSDATETIME() AS DATE));
+    SET @from_date = ISNULL(@from_date, DATEADD(DAY, -29, @to_date));
+
+    IF @from_date > @to_date
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'INVALID_RANGE' AS reason;
+        RETURN;
+    END
+
+    DECLARE @end DATETIME2(0) = DATEADD(DAY, 1, CAST(@to_date AS DATETIME2(0)));
+
+    SELECT p.provider_id, p.service_name AS provider_name,
+           @from_date AS from_date, @to_date AS to_date,
+           COUNT(b.booking_id) AS completed_bookings,
+           ISNULL(SUM(b.price), 0) AS revenue,
+           ISNULL(SUM(b.platform_commission), 0) AS commission,
+           ISNULL(SUM(b.price - b.platform_commission), 0) AS provider_earnings
+    FROM dbo.Service_Provider AS p
+    LEFT JOIN dbo.Booking AS b
+           ON b.provider_id = p.provider_id
+          AND b.status = 'Completed' AND b.is_deleted = 0
+          AND b.completed_at >= @from_date AND b.completed_at < @end
+    WHERE p.provider_id = @provider_id
+    GROUP BY p.provider_id, p.service_name;
+
+    SELECT b.booking_id, b.completed_at, s.name AS service_name, sc.center_name,
+           cu.name AS customer_name, b.price, b.commission_rate,
+           b.platform_commission, b.price - b.platform_commission AS provider_earnings
+    FROM dbo.Booking AS b
+    JOIN dbo.Service AS s         ON s.service_id = b.service_id
+    JOIN dbo.Service_Center AS sc ON sc.center_id = b.center_id
+    JOIN dbo.Customer AS cu       ON cu.customer_id = b.customer_id
+    WHERE b.provider_id = @provider_id
+      AND b.status = 'Completed' AND b.is_deleted = 0
+      AND b.completed_at >= @from_date AND b.completed_at < @end
+    ORDER BY b.completed_at DESC;
+END;
+GO
+
+
+/* ---------------- 5.4 Complaints ---------------- */
+
+-- @status: NULL = all, or Open / In Review / Resolved
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_ListComplaints
+    @acting_admin_id INT,
+    @status          VARCHAR(30) = NULL,
+    @page            INT = 1,
+    @page_size       INT = 20
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF @page IS NULL OR @page < 1 SET @page = 1;
+    IF @page_size IS NULL OR @page_size NOT BETWEEN 1 AND 100 SET @page_size = 20;
+
+    SELECT co.complaint_id, co.complaint_status, co.complain_description,
+           co.created_at, co.resolved_at,
+           cu.customer_id, cu.name AS customer_name,
+           co.booking_id, p.provider_id, p.service_name AS provider_name,
+           COUNT(*) OVER () AS total_count
+    FROM dbo.Complaint AS co
+    JOIN dbo.Customer AS cu              ON cu.customer_id = co.customer_id
+    LEFT JOIN dbo.Booking AS b           ON b.booking_id = co.booking_id
+    LEFT JOIN dbo.Service_Provider AS p  ON p.provider_id = b.provider_id
+    WHERE (@status IS NULL OR co.complaint_status = @status)
+    ORDER BY CASE co.complaint_status WHEN 'Open' THEN 0 WHEN 'In Review' THEN 1 ELSE 2 END,
+             co.created_at DESC
+    OFFSET (@page - 1) * @page_size ROWS
+    FETCH NEXT @page_size ROWS ONLY;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_GetComplaint
+    @acting_admin_id INT,
+    @complaint_id    INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    SELECT co.complaint_id, co.complaint_status, co.complain_description,
+           co.created_at, co.updated_at,
+           co.resolution_note, co.resolved_at, ra.addmin_name AS resolved_by_name,
+           cu.customer_id, cu.name AS customer_name, cu.email AS customer_email,
+           cu.phone_number AS customer_phone,
+           b.booking_id, b.status AS booking_status, b.scheduled_date, b.scheduled_time, b.price,
+           s.name AS service_name, sc.center_name,
+           p.provider_id, p.service_name AS provider_name, p.phone_number AS provider_phone
+    FROM dbo.Complaint AS co
+    JOIN dbo.Customer AS cu              ON cu.customer_id = co.customer_id
+    LEFT JOIN dbo.Administrator AS ra    ON ra.administrator_id = co.resolved_by
+    LEFT JOIN dbo.Booking AS b           ON b.booking_id = co.booking_id
+    LEFT JOIN dbo.Service AS s           ON s.service_id = b.service_id
+    LEFT JOIN dbo.Service_Center AS sc   ON sc.center_id = b.center_id
+    LEFT JOIN dbo.Service_Provider AS p  ON p.provider_id = b.provider_id
+    WHERE co.complaint_id = @complaint_id;
+END;
+GO
+
+-- move between Open and In Review. To close it use usp_Admin_ResolveComplaint.
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_UpdateComplaintStatus
+    @acting_admin_id INT,
+    @complaint_id    INT,
+    @status          VARCHAR(30)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF @status NOT IN ('Open', 'In Review') OR @status IS NULL
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'INVALID_STATUS' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Complaint WHERE complaint_id = @complaint_id)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'UNKNOWN_COMPLAINT' AS reason;
+        RETURN;
+    END
+
+    IF EXISTS (SELECT 1 FROM dbo.Complaint
+               WHERE complaint_id = @complaint_id AND complaint_status = 'Resolved')
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'ALREADY_RESOLVED' AS reason;
+        RETURN;
+    END
+
+    UPDATE dbo.Complaint
+       SET complaint_status = @status, updated_at = SYSDATETIME()
+     WHERE complaint_id = @complaint_id;
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, target_id, details)
+    VALUES (@acting_admin_id, 'COMPLAINT_STATUS', 'Complaint', @complaint_id, @status);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+-- close a complaint with a note. The customer gets a notification (trigger).
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_ResolveComplaint
+    @acting_admin_id INT,
+    @complaint_id    INT,
+    @resolution_note NVARCHAR(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    IF @resolution_note IS NULL OR LTRIM(RTRIM(@resolution_note)) = ''
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOTE_REQUIRED' AS reason;
+        RETURN;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Complaint WHERE complaint_id = @complaint_id)
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'UNKNOWN_COMPLAINT' AS reason;
+        RETURN;
+    END
+
+    IF EXISTS (SELECT 1 FROM dbo.Complaint
+               WHERE complaint_id = @complaint_id AND complaint_status = 'Resolved')
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'ALREADY_RESOLVED' AS reason;
+        RETURN;
+    END
+
+    UPDATE dbo.Complaint
+       SET complaint_status = 'Resolved', resolution_note = @resolution_note,
+           resolved_by = @acting_admin_id, resolved_at = SYSDATETIME(),
+           updated_at = SYSDATETIME()
+     WHERE complaint_id = @complaint_id;
+
+    INSERT INTO dbo.Admin_Action_Log (administrator_id, action_name, target_type, target_id, details)
+    VALUES (@acting_admin_id, 'RESOLVE_COMPLAINT', 'Complaint', @complaint_id, @resolution_note);
+
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason;
+END;
+GO
+
+
+/* =====================================================================
+   6) DASHBOARD VIEWS (all-time numbers)
+   ===================================================================== */
+
+-- one row with the main numbers
+CREATE OR ALTER VIEW dbo.vw_Admin_DashboardSummary
+AS
+SELECT
+    (SELECT COUNT(*) FROM dbo.Booking WHERE is_deleted = 0) AS total_bookings,
+    (SELECT COUNT(*) FROM dbo.Booking WHERE is_deleted = 0 AND status = 'Pending') AS pending_bookings,
+    (SELECT COUNT(*) FROM dbo.Booking WHERE is_deleted = 0 AND status IN ('Accepted', 'In Progress')) AS active_bookings,
+    (SELECT COUNT(*) FROM dbo.Booking WHERE is_deleted = 0 AND status = 'Completed') AS completed_bookings,
+    (SELECT COUNT(*) FROM dbo.Booking WHERE is_deleted = 0 AND status IN ('Cancelled', 'Rejected')) AS cancelled_or_rejected,
+    (SELECT COUNT(*) FROM dbo.Customer WHERE is_deleted = 0) AS total_customers,
+    (SELECT COUNT(*) FROM dbo.Customer
+      WHERE is_deleted = 0 AND created_at >= DATEADD(DAY, -30, SYSDATETIME())) AS new_customers_30_days,
+    (SELECT COUNT(*) FROM dbo.Service_Provider WHERE is_deleted = 0 AND approval_status = 'Approved') AS approved_providers,
+    (SELECT COUNT(*) FROM dbo.Service_Provider WHERE is_deleted = 0 AND approval_status = 'Pending') AS providers_waiting_approval,
+    (SELECT COUNT(*) FROM dbo.Service_Provider WHERE is_deleted = 0 AND approval_status = 'Suspended') AS suspended_providers,
+    (SELECT COUNT(*) FROM dbo.Complaint WHERE complaint_status <> 'Resolved') AS open_complaints,
+    (SELECT ISNULL(SUM(price), 0) FROM dbo.Booking WHERE is_deleted = 0 AND status = 'Completed') AS total_revenue,
+    (SELECT ISNULL(SUM(platform_commission), 0) FROM dbo.Booking WHERE is_deleted = 0 AND status = 'Completed') AS total_commission,
+    (SELECT ISNULL(SUM(price - platform_commission), 0) FROM dbo.Booking WHERE is_deleted = 0 AND status = 'Completed') AS total_provider_earnings,
+    dbo.fn_CurrentCommissionRate() AS current_commission_rate;
+GO
+
+CREATE OR ALTER VIEW dbo.vw_Admin_BookingsByStatus
+AS
+SELECT status, COUNT(*) AS bookings_count
+FROM dbo.Booking
+WHERE is_deleted = 0
+GROUP BY status;
+GO
+
+-- every service with how often it was booked (sort by bookings_count for "top services")
+CREATE OR ALTER VIEW dbo.vw_Admin_ServiceStats
+AS
+SELECT s.service_id, s.name AS service_name, c.Company_name AS category_name,
+       p.provider_id, p.service_name AS provider_name, s.price, s.is_active,
+       COUNT(b.booking_id) AS bookings_count,
+       SUM(CASE WHEN b.status = 'Completed' THEN 1 ELSE 0 END) AS completed_count,
+       ISNULL(SUM(CASE WHEN b.status = 'Completed' THEN b.price END), 0) AS revenue,
+       (SELECT CAST(ISNULL(AVG(CAST(r.rating AS DECIMAL(4,2))), 0) AS DECIMAL(3,2))
+          FROM dbo.Review AS r WHERE r.service_id = s.service_id) AS average_rating
+FROM dbo.Service AS s
+JOIN dbo.Service_Category AS c  ON c.Category_id = s.category_id
+JOIN dbo.Service_Provider AS p  ON p.provider_id = s.provider_id
+LEFT JOIN dbo.Booking AS b      ON b.service_id = s.service_id AND b.is_deleted = 0
+GROUP BY s.service_id, s.name, c.Company_name, p.provider_id, p.service_name, s.price, s.is_active;
+GO
+
+-- every store with rating and money (sort by average_rating for "top stores")
+CREATE OR ALTER VIEW dbo.vw_Admin_ProviderStats
+AS
+SELECT p.provider_id, p.service_name AS provider_name, p.approval_status,
+       (SELECT COUNT(*) FROM dbo.Review AS r WHERE r.provider_id = p.provider_id) AS review_count,
+       (SELECT CAST(ISNULL(AVG(CAST(r.rating AS DECIMAL(4,2))), 0) AS DECIMAL(3,2))
+          FROM dbo.Review AS r WHERE r.provider_id = p.provider_id) AS average_rating,
+       (SELECT COUNT(*) FROM dbo.Booking AS b
+         WHERE b.provider_id = p.provider_id AND b.is_deleted = 0 AND b.status = 'Completed') AS completed_bookings,
+       (SELECT ISNULL(SUM(b.price), 0) FROM dbo.Booking AS b
+         WHERE b.provider_id = p.provider_id AND b.is_deleted = 0 AND b.status = 'Completed') AS revenue,
+       (SELECT ISNULL(SUM(b.platform_commission), 0) FROM dbo.Booking AS b
+         WHERE b.provider_id = p.provider_id AND b.is_deleted = 0 AND b.status = 'Completed') AS commission,
+       (SELECT ISNULL(SUM(b.price - b.platform_commission), 0) FROM dbo.Booking AS b
+         WHERE b.provider_id = p.provider_id AND b.is_deleted = 0 AND b.status = 'Completed') AS provider_earnings
+FROM dbo.Service_Provider AS p
+WHERE p.is_deleted = 0;
+GO
+
+CREATE OR ALTER VIEW dbo.vw_Admin_MonthlyRevenue
+AS
+SELECT YEAR(completed_at)  AS [year],
+       MONTH(completed_at) AS [month],
+       COUNT(*) AS completed_bookings,
+       SUM(price) AS revenue,
+       SUM(platform_commission) AS commission,
+       SUM(price - platform_commission) AS provider_earnings
+FROM dbo.Booking
+WHERE is_deleted = 0 AND status = 'Completed' AND completed_at IS NOT NULL
+GROUP BY YEAR(completed_at), MONTH(completed_at);
+GO
+
+CREATE OR ALTER VIEW dbo.vw_Admin_NewCustomersByMonth
+AS
+SELECT YEAR(created_at) AS [year], MONTH(created_at) AS [month], COUNT(*) AS new_customers
+FROM dbo.Customer
+WHERE is_deleted = 0
+GROUP BY YEAR(created_at), MONTH(created_at);
+GO
+
+-- for the customer search (Person 2): only services of approved, not suspended stores
+CREATE OR ALTER VIEW dbo.vw_Public_ActiveServices
+AS
+SELECT s.service_id, s.name, s.description, s.price, s.duration,
+       s.category_id, c.Company_name AS category_name,
+       p.provider_id, p.service_name AS provider_name
+FROM dbo.Service AS s
+JOIN dbo.Service_Provider AS p  ON p.provider_id = s.provider_id
+JOIN dbo.Service_Category AS c  ON c.Category_id = s.category_id
+WHERE s.is_active = 1
+  AND p.is_deleted = 0
+  AND p.approval_status = 'Approved';
+GO
+
+-- dashboard for a period (default: last 30 days)
+-- result 1 = summary, 2 = bookings by status, 3 = top services, 4 = top stores
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_GetDashboard
+    @acting_admin_id INT,
+    @from_date       DATE = NULL,
+    @to_date         DATE = NULL,
+    @top             INT = 5
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF dbo.fn_Admin_IsActive(@acting_admin_id) = 0
+    BEGIN
+        SELECT CAST(0 AS BIT) AS success, 'NOT_ALLOWED' AS reason;
+        RETURN;
+    END
+
+    SET @to_date   = ISNULL(@to_date, CAST(SYSDATETIME() AS DATE));
+    SET @from_date = ISNULL(@from_date, DATEADD(DAY, -29, @to_date));
+    IF @top IS NULL OR @top NOT BETWEEN 1 AND 50 SET @top = 5;
+
+    DECLARE @start DATETIME2(0) = CAST(@from_date AS DATETIME2(0));
+    DECLARE @end   DATETIME2(0) = DATEADD(DAY, 1, CAST(@to_date AS DATETIME2(0)));
+
+    SELECT @from_date AS from_date, @to_date AS to_date,
+           (SELECT COUNT(*) FROM dbo.Booking
+             WHERE is_deleted = 0 AND created_at >= @start AND created_at < @end) AS new_bookings,
+           (SELECT COUNT(*) FROM dbo.Booking
+             WHERE is_deleted = 0 AND status = 'Completed'
+               AND completed_at >= @start AND completed_at < @end) AS completed_bookings,
+           (SELECT ISNULL(SUM(price), 0) FROM dbo.Booking
+             WHERE is_deleted = 0 AND status = 'Completed'
+               AND completed_at >= @start AND completed_at < @end) AS revenue,
+           (SELECT ISNULL(SUM(platform_commission), 0) FROM dbo.Booking
+             WHERE is_deleted = 0 AND status = 'Completed'
+               AND completed_at >= @start AND completed_at < @end) AS commission,
+           (SELECT COUNT(*) FROM dbo.Customer
+             WHERE is_deleted = 0 AND created_at >= @start AND created_at < @end) AS new_customers,
+           (SELECT COUNT(*) FROM dbo.Complaint
+             WHERE created_at >= @start AND created_at < @end) AS new_complaints;
+
+    SELECT status, COUNT(*) AS bookings_count
+    FROM dbo.Booking
+    WHERE is_deleted = 0 AND created_at >= @start AND created_at < @end
+    GROUP BY status
+    ORDER BY bookings_count DESC;
+
+    SELECT TOP (@top) s.service_id, s.name AS service_name, p.service_name AS provider_name,
+           COUNT(*) AS bookings_count
+    FROM dbo.Booking AS b
+    JOIN dbo.Service AS s          ON s.service_id = b.service_id
+    JOIN dbo.Service_Provider AS p ON p.provider_id = b.provider_id
+    WHERE b.is_deleted = 0 AND b.created_at >= @start AND b.created_at < @end
+    GROUP BY s.service_id, s.name, p.service_name
+    ORDER BY bookings_count DESC, s.name;
+
+    SELECT TOP (@top) provider_id, provider_name, average_rating, review_count, completed_bookings
+    FROM dbo.vw_Admin_ProviderStats
+    WHERE approval_status = 'Approved' AND review_count > 0
+    ORDER BY average_rating DESC, review_count DESC;
+END;
+GO
+
+
+/* =====================================================================
+   7) TRIGGERS (things that happen by themselves)
+   ===================================================================== */
+
+-- 7.1 a new booking takes the current commission rate automatically
+CREATE OR ALTER TRIGGER dbo.trg_Booking_SetCommission
+ON dbo.Booking
+AFTER INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF NOT EXISTS (SELECT 1 FROM inserted WHERE commission_rate IS NULL) RETURN;
+
+    DECLARE @rate DECIMAL(5,2) = dbo.fn_CurrentCommissionRate();
+
+    UPDATE b
+       SET commission_rate = @rate,
+           platform_commission = ROUND(b.price * @rate / 100.0, 2)
+    FROM dbo.Booking AS b
+    JOIN inserted AS i ON i.booking_id = b.booking_id
+    WHERE i.commission_rate IS NULL;
+END;
+GO
+
+-- 7.2 tell the customer when an admin starts reviewing or resolves the complaint
+CREATE OR ALTER TRIGGER dbo.trg_Complaint_Notify
+ON dbo.Complaint
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO dbo.Notification
+        (recipient_id, notification_message, notification_status, notification_date,
+         customer_id, recipient_type, provider_id)
+    SELECT i.customer_id,
+           CASE i.complaint_status
+                WHEN 'Resolved'
+                    THEN N'Your complaint #' + CAST(i.complaint_id AS NVARCHAR(10))
+                         + N' has been resolved. ' + ISNULL(i.resolution_note, N'')
+                ELSE N'Your complaint #' + CAST(i.complaint_id AS NVARCHAR(10))
+                     + N' is now being reviewed by our team.'
+           END,
+           'Unread', GETDATE(), i.customer_id, 'Customer', NULL
+    FROM inserted AS i
+    JOIN deleted AS d ON d.complaint_id = i.complaint_id
+    WHERE i.complaint_status <> d.complaint_status
+      AND i.complaint_status IN ('Resolved', 'In Review');
+END;
+GO
+
+-- 7.3 tell the store owner when his store is approved / rejected / suspended / reactivated
+CREATE OR ALTER TRIGGER dbo.trg_Provider_NotifyStatus
+ON dbo.Service_Provider
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO dbo.Notification
+        (recipient_id, notification_message, notification_status, notification_date,
+         customer_id, recipient_type, provider_id)
+    SELECT i.provider_id,
+           CASE
+                WHEN i.approval_status = 'Approved' AND d.approval_status = 'Suspended'
+                    THEN N'Your store has been reactivated. Your services are visible again.'
+                WHEN i.approval_status = 'Approved'
+                    THEN N'Your store has been approved. You can now receive bookings.'
+                WHEN i.approval_status = 'Rejected'
+                    THEN N'Your store application was rejected. Reason: ' + ISNULL(i.rejection_reason, N'-')
+                ELSE N'Your store has been suspended. Reason: ' + ISNULL(i.suspension_reason, N'-')
+           END,
+           'Unread', GETDATE(), NULL, 'Provider', i.provider_id
+    FROM inserted AS i
+    JOIN deleted AS d ON d.provider_id = i.provider_id
+    WHERE i.approval_status <> d.approval_status
+      AND i.approval_status IN ('Approved', 'Rejected', 'Suspended');
+END;
+GO
+
+
+/* =====================================================================
+   8) TEST (everything runs inside a transaction and is rolled back,
+      so the data stays as it was). Set @run_tests = 0 to skip.
+   ===================================================================== */
+DECLARE @run_tests BIT = 1;
+
+IF @run_tests = 1
+BEGIN
+    SET XACT_ABORT ON;
+    BEGIN TRANSACTION;
+
+    DECLARE @hash VARCHAR(255) = '$2b$10$uIkqN.jQszNrd9iUD.LA2uIAmesm6DVZYNWGUQI/oIW/FWmSTAHn6';
+    DECLARE @super INT = (SELECT MIN(administrator_id) FROM dbo.Administrator WHERE is_super_admin = 1);
+    DECLARE @normal INT = (SELECT MIN(administrator_id) FROM dbo.Administrator WHERE is_super_admin = 0);
+    DECLARE @complaint INT = (SELECT MIN(complaint_id) FROM dbo.Complaint WHERE complaint_status <> 'Resolved');
+    DECLARE @locked INT = (SELECT MAX(customer_id) FROM dbo.Customer);
+
+    PRINT '--- login as super admin (expect 1 row)';
+    EXEC dbo.usp_Admin_Login 'hossam.admin@carapp.com', @hash;
+
+    PRINT '--- normal admin tries to create an admin (expect NOT_SUPER_ADMIN)';
+    EXEC dbo.usp_Admin_Create @normal, 'Test Admin', 'test.admin@carapp.com', @hash;
+
+    PRINT '--- super admin creates an admin (expect OK)';
+    EXEC dbo.usp_Admin_Create @super, 'Test Admin', 'test.admin@carapp.com', @hash;
+
+    PRINT '--- dashboard';
+    SELECT * FROM dbo.vw_Admin_DashboardSummary;
+    EXEC dbo.usp_Admin_GetDashboard @super;
+
+    PRINT '--- commission: 10% -> 12.5% (expect OK, then 12.50)';
+    EXEC dbo.usp_Admin_SetCommissionRate @super, 12.5, N'Test change';
+    EXEC dbo.usp_Admin_GetCommissionRate @super;
+    EXEC dbo.usp_Admin_CommissionReport @super;
+
+    PRINT '--- suspend store 2 (expect OK + a provider notification)';
+    EXEC dbo.usp_Admin_SuspendProvider @super, 2, N'Test suspension';
+    SELECT TOP (1) * FROM dbo.Notification WHERE recipient_type = 'Provider' ORDER BY notification_id DESC;
+    EXEC dbo.usp_Admin_ReactivateProvider @super, 2;
+
+    PRINT '--- resolve a complaint (expect OK + a customer notification)';
+    EXEC dbo.usp_Admin_ResolveComplaint @super, @complaint, N'Refund issued to the customer.';
+    SELECT TOP (1) * FROM dbo.Notification WHERE recipient_type = 'Customer' ORDER BY notification_id DESC;
+
+    PRINT '--- unlock the locked customer (expect OK)';
+    EXEC dbo.usp_Admin_UnlockCustomer @super, @locked;
+
+    PRINT '--- lists';
+    EXEC dbo.usp_Admin_ListCustomers @super;
+    EXEC dbo.usp_Admin_ListProviders @super, @status = 'Pending';
+    EXEC dbo.usp_Admin_ListComplaints @super;
+
+    ROLLBACK TRANSACTION;
+    PRINT '--- tests finished, all test changes were rolled back';
+END;
+GO
+
+SET NOEXEC OFF;
+GO
+
+
+/* =====================================================================
+   NOTES FOR THE FRONT END / .NET (what to call)
+
+   Every admin procedure's first parameter is @acting_admin_id
+   (the admin who is logged in). If that admin is not allowed, it
+   returns one row: success = 0, reason = NOT_ALLOWED / NOT_SUPER_ADMIN.
+
+   Login ............ usp_Admin_Login (email, password_hash)
+   Admins ........... usp_Admin_Create, usp_Admin_List, usp_Admin_UpdateProfile,
+                      usp_Admin_SetActive (super admin only)
+   Customers ........ usp_Admin_ListCustomers (search, paging), usp_Admin_GetCustomerBookings,
+                      usp_Admin_SoftDeleteCustomer, usp_Admin_RestoreCustomer,
+                      usp_Admin_UnlockCustomer
+   Stores ........... usp_Admin_ListProviders (status filter), usp_Admin_SuspendProvider,
+                      usp_Admin_ReactivateProvider
+                      (approve / reject: usp_Admin_ApproveStoreOwner /
+                       usp_Admin_RejectStoreOwner in the store owner file)
+   Bookings ......... usp_Admin_ListBookings (status, store, dates, paging)
+   Contacts ......... usp_Admin_RecordCustomerContact, usp_Admin_ListContacts
+   Commission ....... usp_Admin_GetCommissionRate, usp_Admin_SetCommissionRate (super),
+                      usp_Admin_GetCommissionHistory, usp_Admin_GetBookingCommission,
+                      usp_Admin_CommissionReport, usp_Admin_ProviderEarningsReport
+   Complaints ....... usp_Admin_ListComplaints, usp_Admin_GetComplaint,
+                      usp_Admin_UpdateComplaintStatus (Open / In Review),
+                      usp_Admin_ResolveComplaint
+   Dashboard ........ usp_Admin_GetDashboard (period) and the views:
+                      vw_Admin_DashboardSummary, vw_Admin_BookingsByStatus,
+                      vw_Admin_ServiceStats, vw_Admin_ProviderStats,
+                      vw_Admin_MonthlyRevenue, vw_Admin_NewCustomersByMonth
+
+   For other team members:
+   - New bookings get their commission automatically (trigger), so the
+     booking insert does not need to calculate it. Use SCOPE_IDENTITY()
+     to get the new booking id (an OUTPUT clause without INTO fails on
+     a table with a trigger).
+   - Customer search should read from vw_Public_ActiveServices so that
+     suspended stores do not show up.
+   - Customer.is_deleted = 1 means the account was deleted by an admin.
+   - Complaint now has booking_id; pass it when a customer submits a complaint.
+   ===================================================================== */

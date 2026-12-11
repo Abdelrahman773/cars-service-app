@@ -6,7 +6,7 @@ select * from Vehicle;
 ---REGESTIR USER DATA
 INSERT INTO Customer (name, email, phone_number)
 VALUES
-('Ahmed Mohamed', 'ahmed@gmail.com', '01012345678');
+('Ahmed Mohamed', 'ahmed@gmail.com', '01055512345');
 
 INSERT INTO Vehicle (brand, model, publish_year, vehicle_number, vehicle_character, customer_id)
 VALUES
@@ -20,13 +20,13 @@ JOIN Vehicle V ON V.customer_id = C.customer_id;
 UPDATE Customer
 SET name = 'Mostafa Mohamed'
 
-WHERE phone_number = '01012345678';
+WHERE phone_number = '01055512345';
 
 
 -- UPDATE CUSTOMER EMAIL
 UPDATE Customer
 SET email = 'mostafa321@gmail.com'
-WHERE phone_number = '01012345678';
+WHERE phone_number = '01055512345';
 
 
 -- UPDATE CUSTOMER PHONE NUMBER
@@ -36,7 +36,7 @@ WHERE email = 'mostafa321@gmail.com';
 
 
 -- UPDATE VEHICLE BRAND
-UPDATE Vehicle 
+UPDATE Vehicle
 SET brand = 'Hyundai'
 FROM Vehicle V
 JOIN Customer c ON c.customer_id = v.vehicle_id
@@ -73,4 +73,3 @@ SET vehicle_character = 'sd'
 FROM Vehicle V
 JOIN Customer c ON c.customer_id = v.customer_id
 WHERE email = 'omar.khaled@example.com'
-
