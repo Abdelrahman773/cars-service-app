@@ -8,7 +8,7 @@ CREATE TABLE Customer (
     customer_id   INT IDENTITY(1,1) PRIMARY KEY,
     name          VARCHAR(100) NOT NULL,
     email         VARCHAR(150) UNIQUE,
-    phone_number  VARCHAR(20)
+    phone_number  VARCHAR(20)  UNIQUE
 );
 
 
