@@ -1,6 +1,8 @@
 USE carsserivcedb;
 GO
 
+
+select * from Vehicle;
 ---REGESTIR USER DATA
 INSERT INTO Customer (name, email, phone_number)
 VALUES
@@ -46,14 +48,14 @@ WHERE email = 'omar.khaled@example.com'
 UPDATE Vehicle
 SET model = 'Corolla'
 FROM Vehicle V
-JOIN Customer c ON c.customer_id = v.vehicle_id
+JOIN Customer c ON c.customer_id = v.customer_id
 WHERE email = 'omar.khaled@example.com'
 
 -- UPDATE VEHICLE PUBLISH YEAR
 UPDATE Vehicle
 SET publish_year = 2024
 FROM Vehicle V
-JOIN Customer c ON c.customer_id = v.vehicle_id
+JOIN Customer c ON c.customer_id = v.customer_id
 WHERE email = 'omar.khaled@example.com'
 
 
@@ -61,14 +63,14 @@ WHERE email = 'omar.khaled@example.com'
 UPDATE Vehicle
 SET vehicle_number = 'ABC1234'
 FROM Vehicle V
-JOIN Customer c ON c.customer_id = v.vehicle_id
+JOIN Customer c ON c.customer_id = v.customer_id
 WHERE email = 'omar.khaled@example.com'
 
 
 -- UPDATE VEHICLE CHARACTER
 UPDATE Vehicle
-SET vehicle_character = 'SUV'
+SET vehicle_character = 'sd'
 FROM Vehicle V
-JOIN Customer c ON c.customer_id = v.vehicle_id
+JOIN Customer c ON c.customer_id = v.customer_id
 WHERE email = 'omar.khaled@example.com'
 
