@@ -3,7 +3,6 @@ GO
 
 INSERT INTO Customer (name, email, phone_number) VALUES
 ('Ahmed Hassan',  'ahmed.hassan@example.com',  '01012345678'),
-('Sara Mahmoud',  'sara.mahmoud@example.com',  '01123456789'),
 ('Omar Khaled',   'omar.khaled@example.com',   '01234567890'),
 ('Mona Adel',     'mona.adel@example.com',     '01509876543'),
 ('Youssef Ali',   'youssef.ali@example.com',   '01011223344'),
