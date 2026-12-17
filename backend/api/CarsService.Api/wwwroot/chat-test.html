@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ar">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Chat test</title>
+<!-- Test page only (not the real front end). Customer: chat-test.html  Store owner: chat-test.html?as=provider -->
+<script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background: #f1f3f5; color: #1d232b; height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 10px 16px; background: #1f5f8b; color: #fff; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  header .who { font-weight: 700; }
+  header a { color: #cfe8ff; }
+  header label { display: flex; gap: 6px; align-items: center; margin-inline-start: auto; }
+  .app { flex: 1; display: grid; grid-template-columns: 280px 1fr; min-height: 0; }
+  .list { background: #fff; border-inline-end: 1px solid #dde2e6; overflow-y: auto; }
+  .conv { padding: 10px 12px; border-bottom: 1px solid #eef1f3; cursor: pointer; }
+  .conv:hover { background: #f6f8fa; }
+  .conv.active { background: #e3f0fa; }
+  .conv .name { font-weight: 600; display: flex; justify-content: space-between; }
+  .conv .last { font-size: 13px; color: #5d6874; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { background: #d9480f; color: #fff; border-radius: 10px; padding: 0 7px; font-size: 12px; }
+  .chat { display: flex; flex-direction: column; min-height: 0; }
+  .messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 70%; padding: 8px 12px; border-radius: 12px; background: #fff; box-shadow: 0 1px 1px rgba(0,0,0,.06); white-space: pre-wrap; }
+  .msg.mine { align-self: flex-end; background: #d3f9d8; }
+  .msg.theirs { align-self: flex-start; }
+  .msg .meta { font-size: 11px; color: #6b7682; margin-top: 4px; }
+  .msg.ai { border: 1px dashed #7950f2; }
+  .typing { padding: 0 16px 6px; font-size: 13px; color: #7950f2; min-height: 20px; }
+  .suggestions { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 16px 8px; }
+  .suggestions button { background: #f3f0ff; border: 1px solid #b197fc; border-radius: 16px; padding: 6px 12px; cursor: pointer; text-align: start; }
+  form { display: flex; gap: 8px; padding: 12px 16px; background: #fff; border-top: 1px solid #dde2e6; }
+  form input { flex: 1; padding: 10px; border: 1px solid #ced4da; border-radius: 8px; font-size: 15px; }
+  button.primary { background: #1f5f8b; color: #fff; border: 0; border-radius: 8px; padding: 0 16px; cursor: pointer; }
+  button.ghost { background: #fff; border: 1px solid #b197fc; color: #5f3dc4; border-radius: 8px; padding: 0 12px; cursor: pointer; }
+  .empty { margin: auto; color: #6b7682; }
+  .error { background: #fff5f5; color: #c92a2a; padding: 8px 16px; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <span class="who" id="who">...</span>
+  <a id="switch" href="#"></a>
+  <label id="autoWrap" hidden><input type="checkbox" id="auto" /> الـ AI يرد مكاني</label>
+</header>
+<div class="error" id="error"></div>
+<div class="app">
+  <div class="list" id="list"></div>
+  <div class="chat">
+    <div class="messages" id="messages"><div class="empty">اختار محادثة من الشمال</div></div>
+    <div class="typing" id="typing"></div>
+    <div class="suggestions" id="suggestions"></div>
+    <form id="form">
+      <input id="text" placeholder="اكتب رسالة..." autocomplete="off" dir="auto" disabled />
+      <button type="button" class="ghost" id="suggestBtn" hidden disabled>اقتراحات AI</button>
+      <button class="primary" id="sendBtn" disabled>إرسال</button>
+    </form>
+  </div>
+</div>
+
+<script>
+const as = new URLSearchParams(location.search).get("as") === "provider" ? "provider" : "customer";
+const isProvider = as === "provider";
+const headers = { "X-Test-As": as };
+const $ = (id) => document.getElementById(id);
+
+let currentId = null;
+let fromSuggestion = false;
+let conversations = [];
+
+$("switch").textContent = isProvider ? "افتح كعميل" : "افتح كصاحب ستور";
+$("switch").href = isProvider ? "chat-test.html" : "chat-test.html?as=provider";
+$("autoWrap").hidden = !isProvider;
+$("suggestBtn").hidden = !isProvider;
+
+function showError(message) {
+  $("error").textContent = message;
+  $("error").style.display = message ? "block" : "none";
+}
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { ...headers, "Content-Type": "application/json" } : headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.message || `Error ${res.status}`);
+  return data;
+}
+
+function time(value) {
+  return new Date(value).toLocaleString("ar-EG", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
+}
+
+async function loadConversations() {
+  conversations = await api("GET", "/api/chat/conversations");
+  const list = $("list");
+  list.innerHTML = "";
+  for (const c of conversations) {
+    const div = document.createElement("div");
+    div.className = "conv" + (c.conversationId === currentId ? " active" : "");
+    const other = isProvider ? c.customerName : c.providerName;
+    div.innerHTML = `<div class="name"><span></span>${c.unreadCount ? `<span class="badge">${c.unreadCount}</span>` : ""}</div><div class="last" dir="auto"></div>`;
+    div.querySelector(".name span").textContent = other;
+    div.querySelector(".last").textContent = c.lastMessageText ?? "";
+    div.onclick = () => openConversation(c.conversationId);
+    list.appendChild(div);
+  }
+  if (!conversations.length) list.innerHTML = '<div class="conv">مافيش محادثات</div>';
+}
+
+function addMessage(m) {
+  if ($("messages").querySelector(".empty")) $("messages").innerHTML = "";
+  const mine = isProvider ? m.senderType !== "Customer" : m.senderType === "Customer";
+  const div = document.createElement("div");
+  div.className = `msg ${mine ? "mine" : "theirs"}${m.senderType === "AI" ? " ai" : ""}`;
+  div.dir = "auto";
+  div.textContent = m.messageText;
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const label = m.senderType === "AI" ? "رد تلقائي (AI)" : m.isAiGenerated ? "من اقتراح AI" : "";
+  meta.textContent = [time(m.sentAt), label].filter(Boolean).join(" · ");
+  div.appendChild(meta);
+  $("messages").appendChild(div);
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+
+async function openConversation(id) {
+  if (currentId && connection.state === "Connected") connection.invoke("LeaveConversation", currentId).catch(() => {});
+  currentId = id;
+  $("suggestions").innerHTML = "";
+  $("typing").textContent = "";
+  $("messages").innerHTML = "";
+  const messages = await api("GET", `/api/chat/conversations/${id}/messages`);
+  if (!messages.length) $("messages").innerHTML = '<div class="empty">مافيش رسائل لسه</div>';
+  messages.forEach(addMessage);
+  $("text").disabled = $("sendBtn").disabled = $("suggestBtn").disabled = false;
+  $("text").focus();
+  await connection.invoke("JoinConversation", id);
+  await api("POST", `/api/chat/conversations/${id}/read`);
+  await loadConversations();
+}
+
+$("form").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (!text || !currentId) return;
+  $("sendBtn").disabled = true;
+  try {
+    await api("POST", `/api/chat/conversations/${currentId}/messages`, { text, fromSuggestion });
+    $("text").value = "";
+    fromSuggestion = false;
+    $("suggestions").innerHTML = "";
+    showError("");
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    $("sendBtn").disabled = false;
+    $("text").focus();
+  }
+};
+
+$("text").oninput = () => { fromSuggestion = false; };
+
+$("suggestBtn").onclick = async () => {
+  if (!currentId) return;
+  $("suggestions").textContent = "بيجهز الاقتراحات...";
+  try {
+    const result = await api("GET", `/api/chat/conversations/${currentId}/suggestions`);
+    $("suggestions").innerHTML = "";
+    for (const s of result.suggestions) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dir = "auto";
+      b.textContent = s;
+      b.onclick = () => { $("text").value = s; fromSuggestion = true; $("text").focus(); };
+      $("suggestions").appendChild(b);
+    }
+    showError("");
+  } catch (err) {
+    $("suggestions").innerHTML = "";
+    showError(err.message);
+  }
+};
+
+$("auto").onchange = async () => {
+  try {
+    await api("PUT", "/api/chat/auto-reply", { enabled: $("auto").checked });
+  } catch (err) {
+    showError(err.message);
+  }
+};
+
+// Live connection (SignalR)
+const connection = new signalR.HubConnectionBuilder()
+  .withUrl(`/hubs/chat?as=${as}`)
+  .withAutomaticReconnect()
+  .build();
+
+connection.on("MessageReceived", (m) => {
+  if (m.conversationId !== currentId) return;
+  addMessage(m);
+  const fromOther = isProvider ? m.senderType === "Customer" : m.senderType !== "Customer";
+  if (fromOther) api("POST", `/api/chat/conversations/${currentId}/read`).catch(() => {});
+});
+connection.on("ConversationUpdated", () => loadConversations().catch(() => {}));
+connection.on("AiTyping", (id, isTyping) => {
+  if (id === currentId) $("typing").textContent = isTyping ? "الـ AI بيكتب رد..." : "";
+});
+connection.onreconnected(() => { if (currentId) connection.invoke("JoinConversation", currentId); });
+
+(async () => {
+  try {
+    const me = await api("GET", "/api/chat/me");
+    $("who").textContent = isProvider
+      ? `إنت دلوقتي: صاحب الستور (رقم ${me.id})`
+      : `إنت دلوقتي: العميل (رقم ${me.id})`;
+    if (isProvider) $("auto").checked = (await api("GET", "/api/chat/auto-reply")).autoReplyEnabled;
+    await connection.start();
+    await loadConversations();
+    if (conversations.length) await openConversation(conversations[0].conversationId);
+  } catch (err) {
+    showError("مش قادر أوصل للسيرفر: " + err.message);
+  }
+})();
+</script>
+</body>
+</html>

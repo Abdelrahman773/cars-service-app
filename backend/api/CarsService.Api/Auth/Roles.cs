@@ -1,0 +1,38 @@
+namespace CarsService.Api.Auth;
+
+/// <summary>The 3 kinds of users (DefineRoles).</summary>
+public enum UserRole
+{
+    Customer,
+    Provider,
+    Admin
+}
+
+/// <summary>Role names as they are written inside the token.</summary>
+public static class Roles
+{
+    public const string Customer = nameof(UserRole.Customer);
+    public const string Provider = nameof(UserRole.Provider);
+    public const string Admin = nameof(UserRole.Admin);
+}
+
+/// <summary>
+/// Who may call an endpoint. Use on a controller or an action:
+///   [Authorize(Policy = Policies.Admin)]
+/// </summary>
+public static class Policies
+{
+    public const string Admin = "AdminOnly";
+    public const string Customer = "CustomerOnly";
+    public const string Provider = "ProviderOnly";
+    public const string CustomerOrProvider = "CustomerOrProvider";
+}
+
+/// <summary>Names of the values stored inside the token.</summary>
+public static class AppClaims
+{
+    public const string Id = "sub";
+    public const string Role = "role";
+    public const string Name = "name";
+    public const string Email = "email";
+}

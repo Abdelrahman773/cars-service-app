@@ -293,11 +293,12 @@ GO
    ===================================================================== */
 IF NOT EXISTS (SELECT 1 FROM dbo.Commission_Rate)
 BEGIN
-    DECLARE @hash VARCHAR(255) = '$2b$10$uIkqN.jQszNrd9iUD.LA2uIAmesm6DVZYNWGUQI/oIW/FWmSTAHn6';
+    -- BCrypt hash of the TEST password  Admin@12345  (sample data only)
+    DECLARE @hash VARCHAR(255) = '$2b$11$xGIOQris3XTNLdARQLdLru0a5iN1D1.Vvjgu3Fczg.0IfBHi4kRcO';
     DECLARE @now  DATETIME2(0) = SYSDATETIME();
     DECLARE @super_id INT = (SELECT MIN(administrator_id) FROM dbo.Administrator);
 
-    -- admins: same test password hash as the store owners, first admin is the super admin
+    -- admins: test password Admin@12345, first admin is the super admin
     UPDATE dbo.Administrator SET password_hash = @hash WHERE password_hash IS NULL;
     UPDATE dbo.Administrator SET is_super_admin = 1 WHERE administrator_id = @super_id;
 
@@ -377,6 +378,22 @@ BEGIN
     WHERE email = LOWER(LTRIM(RTRIM(@email)))
       AND password_hash = @password_hash
       AND is_active = 1;
+END;
+GO
+
+-- Used by the API login (POST /api/auth/admin/login): returns the stored hash,
+-- and the API checks the password with BCrypt. (usp_Admin_Login above compares
+-- hashes directly, which cannot work with BCrypt; kept only for old callers.)
+CREATE OR ALTER PROCEDURE dbo.usp_Admin_GetLoginInfo
+    @email VARCHAR(150)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT administrator_id, addmin_name AS admin_name, email,
+           password_hash, is_active, is_super_admin
+    FROM dbo.Administrator
+    WHERE email = LOWER(LTRIM(RTRIM(@email)));
 END;
 GO
 
@@ -1579,7 +1596,7 @@ BEGIN
     SET XACT_ABORT ON;
     BEGIN TRANSACTION;
 
-    DECLARE @hash VARCHAR(255) = '$2b$10$uIkqN.jQszNrd9iUD.LA2uIAmesm6DVZYNWGUQI/oIW/FWmSTAHn6';
+    DECLARE @hash VARCHAR(255) = '$2b$11$xGIOQris3XTNLdARQLdLru0a5iN1D1.Vvjgu3Fczg.0IfBHi4kRcO';
     DECLARE @super INT = (SELECT MIN(administrator_id) FROM dbo.Administrator WHERE is_super_admin = 1);
     DECLARE @normal INT = (SELECT MIN(administrator_id) FROM dbo.Administrator WHERE is_super_admin = 0);
     DECLARE @complaint INT = (SELECT MIN(complaint_id) FROM dbo.Complaint WHERE complaint_status <> 'Resolved');
@@ -1636,7 +1653,8 @@ GO
    (the admin who is logged in). If that admin is not allowed, it
    returns one row: success = 0, reason = NOT_ALLOWED / NOT_SUPER_ADMIN.
 
-   Login ............ usp_Admin_Login (email, password_hash)
+   Login ............ POST /api/auth/admin/login  (uses usp_Admin_GetLoginInfo + BCrypt)
+                      Test admins: hossam.admin@carapp.com / dina.admin@carapp.com, password Admin@12345
    Admins ........... usp_Admin_Create, usp_Admin_List, usp_Admin_UpdateProfile,
                       usp_Admin_SetActive (super admin only)
    Customers ........ usp_Admin_ListCustomers (search, paging), usp_Admin_GetCustomerBookings,

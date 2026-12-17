@@ -1,0 +1,45 @@
+# Quick tests from Visual Studio / VS Code (REST Client extension).
+# Start the API first (dotnet run), then press "Send Request" above a request.
+# Add the header  X-Test-As: provider  to act as the store owner instead of the customer.
+
+@api = https://localhost:7277
+
+### Who am I (customer)
+GET {{api}}/api/chat/me
+
+### Who am I (store owner)
+GET {{api}}/api/chat/me
+X-Test-As: provider
+
+### My conversations (customer)
+GET {{api}}/api/chat/conversations
+
+### Open a chat with store 1 (customer)
+POST {{api}}/api/chat/conversations
+Content-Type: application/json
+
+{ "providerId": 1 }
+
+### Messages of conversation 1
+GET {{api}}/api/chat/conversations/1/messages
+
+### Send a message as the customer
+POST {{api}}/api/chat/conversations/1/messages
+Content-Type: application/json
+
+{ "text": "عندكم مواعيد بكرة الصبح؟" }
+
+### AI reply suggestions (store owner)
+GET {{api}}/api/chat/conversations/1/suggestions
+X-Test-As: provider
+
+### Turn the automatic AI replies on (store owner)
+PUT {{api}}/api/chat/auto-reply
+X-Test-As: provider
+Content-Type: application/json
+
+{ "enabled": true }
+
+### Mark as read (store owner)
+POST {{api}}/api/chat/conversations/1/read
+X-Test-As: provider
