@@ -26,6 +26,13 @@ public static class Policies
     public const string Customer = "CustomerOnly";
     public const string Provider = "ProviderOnly";
     public const string CustomerOrProvider = "CustomerOrProvider";
+
+    /// <summary>
+    /// A store owner whose store is Approved right now (checked in the database on every call).
+    /// Use it on store-owner actions that only a working store may do (bookings, services, ...).
+    /// Pending / Rejected / Suspended stores get 403 with a clear message.
+    /// </summary>
+    public const string ApprovedProvider = "ApprovedProvider";
 }
 
 /// <summary>Names of the values stored inside the token.</summary>

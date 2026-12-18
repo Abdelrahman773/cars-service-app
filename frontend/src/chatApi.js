@@ -42,6 +42,11 @@ function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : { "X-Test-As": testUser };
 }
 
+/** Shared by the other *Api.js files (same login token / test user). */
+export async function apiRequest(method, path, body) {
+  return request(method, path, body);
+}
+
 async function request(method, path, body) {
   let res;
   try {

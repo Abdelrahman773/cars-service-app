@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
@@ -91,7 +92,13 @@ public static class AuthSetup
             options.AddPolicy(Policies.Customer, p => p.RequireRole(Roles.Customer));
             options.AddPolicy(Policies.Provider, p => p.RequireRole(Roles.Provider));
             options.AddPolicy(Policies.CustomerOrProvider, p => p.RequireRole(Roles.Customer, Roles.Provider));
+            options.AddPolicy(Policies.ApprovedProvider, p => p
+                .RequireRole(Roles.Provider)
+                .AddRequirements(new ApprovedProviderRequirement()));
         });
+        builder.Services.AddScoped<IAuthorizationHandler, ApprovedProviderHandler>();
+        builder.Services.AddSingleton<IAuthorizationMiddlewareResultHandler, StoreNotApprovedResultHandler>();
+        builder.Services.AddScoped<ProviderAccountDb>();
 
         return builder;
     }

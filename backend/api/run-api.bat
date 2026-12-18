@@ -36,6 +36,7 @@ echo.
 echo Starting the API... (close this window to stop it)
 echo Chat test page:  customer  http://localhost:5277/chat-test.html
 echo                  store     http://localhost:5277/chat-test.html?as=provider
+echo Admin test page: http://localhost:5277/admin-test.html
 echo.
 dotnet run --launch-profile https
 echo.

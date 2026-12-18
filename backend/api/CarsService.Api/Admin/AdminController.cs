@@ -161,6 +161,11 @@ public sealed class AdminController : ControllerBase
             new { administrator_id = MeId, provider_id = providerId, reason = request.Reason }));
     }
 
+    /// <summary>The notifications this store received (approved / rejected / suspended / reactivated).</summary>
+    [HttpGet("providers/{providerId:int}/notifications")]
+    public async Task<IActionResult> GetProviderNotifications(int providerId) =>
+        Ok(await _db.GetProviderNotificationsAsync(providerId));
+
     /// <summary>SuspendProvider (its services disappear from search). Body: { reason }</summary>
     [HttpPost("providers/{providerId:int}/suspend")]
     public async Task<IActionResult> SuspendProvider(int providerId, [FromBody] ReasonRequest request) =>

@@ -340,6 +340,18 @@ BEGIN
          OR (@user_type = 'Provider' AND sender_type = 'Customer'));
 
     DECLARE @marked INT = @@ROWCOUNT;
+
+    -- the "new message" notification for this conversation is read too
+    IF COL_LENGTH(N'dbo.Notification', N'notification_type') IS NOT NULL
+        UPDATE dbo.Notification
+           SET notification_status = 'Read'
+         WHERE notification_type = 'ChatMessage'
+           AND related_id = @conversation_id
+           AND recipient_type = @user_type
+           AND ((@user_type = 'Customer' AND customer_id = @user_id)
+             OR (@user_type = 'Provider' AND provider_id = @user_id))
+           AND ISNULL(notification_status, '') <> 'Read';
+
     SELECT CAST(1 AS BIT) AS success, 'OK' AS reason, @marked AS marked_count;
 END;
 GO
@@ -500,6 +512,69 @@ BEGIN
             (@c3, 'Customer', 3, N'التنظيف الداخلي بيشمل الشنطة؟', 1, DATEADD(DAY, -1, @now)),
             (@c3, 'Provider', 2, N'أيوه بيشمل الكراسي والدواسات والشنطة.', 0, DATEADD(HOUR, -20, @now));
     END
+END;
+GO
+
+/* =====================================================================
+   5) NOTIFICATION FOR A NEW CHAT MESSAGE
+   One unread "new message" notification per conversation: if there is
+   already one, it is updated (newest text) instead of adding many.
+   Opening the conversation (usp_Chat_MarkAsRead) marks it as read.
+   ===================================================================== */
+CREATE OR ALTER TRIGGER dbo.trg_ChatMessage_Notify
+ON dbo.Chat_Message
+AFTER INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    -- who gets it: the other side of the conversation
+    DECLARE @msg TABLE (conversation_id INT PRIMARY KEY, to_type VARCHAR(10), to_id INT, text NVARCHAR(400));
+
+    INSERT INTO @msg (conversation_id, to_type, to_id, text)
+    SELECT x.conversation_id, x.to_type, x.to_id, x.text
+    FROM (
+        SELECT i.conversation_id,
+               CASE WHEN i.sender_type = 'Customer' THEN 'Provider' ELSE 'Customer' END AS to_type,
+               CASE WHEN i.sender_type = 'Customer' THEN cv.provider_id ELSE cv.customer_id END AS to_id,
+               N'New message from '
+                 + CASE WHEN i.sender_type = 'Customer' THEN ISNULL(c.name, N'a customer')
+                        ELSE ISNULL(p.service_name, N'the store') END
+                 + N': ' + LEFT(i.message_text, 120) AS text,
+               ROW_NUMBER() OVER (PARTITION BY i.conversation_id ORDER BY i.message_id DESC) AS rn
+        FROM inserted AS i
+        JOIN dbo.Chat_Conversation AS cv ON cv.conversation_id = i.conversation_id
+        LEFT JOIN dbo.Customer AS c ON c.customer_id = cv.customer_id
+        LEFT JOIN dbo.Service_Provider AS p ON p.provider_id = cv.provider_id
+    ) AS x
+    WHERE x.rn = 1;
+
+    -- already an unread one for this conversation -> refresh it
+    UPDATE n
+       SET notification_message = m.text, notification_date = GETDATE()
+    FROM dbo.Notification AS n
+    JOIN @msg AS m ON n.notification_type = 'ChatMessage' AND n.related_id = m.conversation_id
+                  AND n.recipient_type = m.to_type
+                  AND ((m.to_type = 'Customer' AND n.customer_id = m.to_id)
+                    OR (m.to_type = 'Provider' AND n.provider_id = m.to_id))
+    WHERE ISNULL(n.notification_status, '') <> 'Read';
+
+    -- otherwise add a new one
+    INSERT INTO dbo.Notification
+        (recipient_id, notification_message, notification_status, notification_date,
+         customer_id, recipient_type, provider_id, notification_type, related_id)
+    SELECT m.to_id, m.text, 'Unread', GETDATE(),
+           CASE WHEN m.to_type = 'Customer' THEN m.to_id END, m.to_type,
+           CASE WHEN m.to_type = 'Provider' THEN m.to_id END,
+           'ChatMessage', m.conversation_id
+    FROM @msg AS m
+    WHERE NOT EXISTS (
+        SELECT 1 FROM dbo.Notification AS n
+        WHERE n.notification_type = 'ChatMessage' AND n.related_id = m.conversation_id
+          AND n.recipient_type = m.to_type
+          AND ((m.to_type = 'Customer' AND n.customer_id = m.to_id)
+            OR (m.to_type = 'Provider' AND n.provider_id = m.to_id))
+          AND ISNULL(n.notification_status, '') <> 'Read');
 END;
 GO
 

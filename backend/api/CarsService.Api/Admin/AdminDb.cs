@@ -82,6 +82,20 @@ public sealed class AdminDb
             new { providerId });
     }
 
+    /// <summary>The notifications that were sent to one store (newest first).</summary>
+    public async Task<object> GetProviderNotificationsAsync(int providerId)
+    {
+        using var conn = _db.Create();
+        var rows = await conn.QueryAsync(
+            @"SELECT notification_id, notification_message AS message, notification_status AS status,
+                     notification_date AS sent_at
+              FROM dbo.Notification
+              WHERE recipient_type = 'Provider' AND provider_id = @providerId
+              ORDER BY notification_date DESC, notification_id DESC",
+            new { providerId });
+        return ToCamelRows(rows);
+    }
+
     public async Task<AdminLoginInfo?> GetAdminLoginInfoAsync(string email)
     {
         using var conn = _db.Create();

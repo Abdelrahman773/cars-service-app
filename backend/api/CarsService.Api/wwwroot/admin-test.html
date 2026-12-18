@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Admin test</title>
+<script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+<script src="notify-bell.js"></script>
+<!-- Test page only (not the real front end): admin login + store requests (approve / reject / suspend / reactivate) -->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background: #f1f3f5; color: #1d232b; }
+  header { padding: 10px 16px; background: #1f5f8b; color: #fff; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  header .who { font-weight: 700; margin-inline-start: auto; }
+  main { max-width: 1100px; margin: 16px auto; padding: 0 12px; }
+  .card { background: #fff; border-radius: 10px; padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); margin-bottom: 14px; }
+  .login { max-width: 380px; margin: 40px auto; display: grid; gap: 10px; }
+  input, button, textarea { font: inherit; }
+  input, textarea { padding: 8px 10px; border: 1px solid #ced4da; border-radius: 6px; width: 100%; }
+  button { padding: 7px 14px; border: 0; border-radius: 6px; cursor: pointer; background: #1f5f8b; color: #fff; }
+  button.green { background: #2b8a3e; } button.red { background: #c92a2a; }
+  button.orange { background: #e8590c; } button.gray { background: #868e96; }
+  button:disabled { opacity: .5; cursor: default; }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stat { flex: 1; min-width: 140px; background: #fff; border-radius: 10px; padding: 10px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .stat b { display: block; font-size: 24px; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .tabs button { background: #e9ecef; color: #1d232b; }
+  .tabs button.on { background: #1f5f8b; color: #fff; }
+  .grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 14px; }
+  .store { padding: 10px; border-bottom: 1px solid #eef1f3; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
+  .store:hover { background: #f6f8fa; } .store.active { background: #e3f0fa; }
+  .pill { font-size: 12px; padding: 2px 8px; border-radius: 10px; color: #fff; white-space: nowrap; }
+  .Pending { background: #f08c00; } .Approved { background: #2b8a3e; } .Rejected { background: #c92a2a; } .Suspended { background: #495057; }
+  dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 10px; margin: 0 0 12px; }
+  dt { color: #5d6874; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .notif { padding: 8px 10px; border-inline-start: 3px solid #1f5f8b; background: #f8f9fa; margin-bottom: 6px; border-radius: 4px; }
+  .notif small { color: #6b7682; display: block; }
+  .msg { padding: 8px 12px; border-radius: 6px; margin-bottom: 10px; display: none; }
+  .msg.ok { display: block; background: #d3f9d8; } .msg.err { display: block; background: #ffe3e3; }
+  .muted { color: #6b7682; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <span>صفحة تجربة الأدمن (مش الواجهة الحقيقية)</span>
+  <span class="who" id="who"></span>
+  <button class="gray" id="logoutBtn" style="display:none">خروج</button>
+</header>
+
+<main>
+  <!-- 1) Admin login -->
+  <form class="card login" id="loginForm">
+    <h3 style="margin:0">دخول الأدمن</h3>
+    <input id="email" type="email" value="hossam.admin@carapp.com" placeholder="الإيميل" />
+    <input id="password" type="password" value="Admin@12345" placeholder="الباسورد" />
+    <button type="submit">دخول</button>
+    <div class="msg" id="loginMsg"></div>
+    <small class="muted">أدمن تجريبي: hossam.admin@carapp.com / Admin@12345</small>
+  </form>
+
+  <!-- 2) After login -->
+  <section id="app" style="display:none">
+    <div class="stats card" style="background:none;box-shadow:none;padding:0">
+      <div class="stat">محلات مستنية موافقة<b id="sWaiting">-</b></div>
+      <div class="stat">محلات شغالة<b id="sApproved">-</b></div>
+      <div class="stat">محلات موقوفة<b id="sSuspended">-</b></div>
+      <div class="stat">إجمالي الحجوزات<b id="sBookings">-</b></div>
+    </div>
+
+    <div class="msg" id="actionMsg"></div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="tabs" id="tabs">
+          <button data-status="Pending" class="on">مستنية</button>
+          <button data-status="Approved">شغالة</button>
+          <button data-status="Rejected">مرفوضة</button>
+          <button data-status="Suspended">موقوفة</button>
+          <button data-status="">الكل</button>
+        </div>
+        <div id="stores"><p class="muted">...</p></div>
+      </div>
+
+      <div class="card" id="details">
+        <p class="muted">اختار محل من القايمة عشان تشوف بياناته.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const API = location.origin;
+const statusAr = { Pending: "مستني موافقة", Approved: "شغال", Rejected: "مرفوض", Suspended: "موقوف" };
+let token = null, admin = null, currentStatus = "Pending", selected = null;
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const when = v => v ? new Date(v).toLocaleString("ar-EG") : "-";
+
+function show(el, text, ok) { el.textContent = text; el.className = "msg " + (ok ? "ok" : "err"); }
+
+async function api(path, options = {}) {
+  const res = await fetch(API + path, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) }
+  });
+  const text = await res.text();
+  let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) throw new Error((data && data.message) || ("Error " + res.status));
+  return data;
+}
+
+// ---------- login ----------
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    const r = await api("/api/auth/admin/login", {
+      method: "POST",
+      body: JSON.stringify({ email: $("email").value, password: $("password").value })
+    });
+    token = r.token; admin = r.admin;
+    $("who").textContent = admin.adminName + (admin.isSuperAdmin ? " (أدمن كبير)" : " (أدمن)");
+    $("loginForm").style.display = "none";
+    $("app").style.display = "block";
+    $("logoutBtn").style.display = "";
+    // Notifications bell for the admin (new store requests, new complaints)
+    NotifyBell.mount(document.querySelector("header"), {
+      headers: () => ({ Authorization: "Bearer " + token }),
+      accessToken: () => token
+    });
+    await refresh();
+  } catch (err) { show($("loginMsg"), err.message, false); }
+});
+
+$("logoutBtn").onclick = () => location.reload();
+
+// ---------- lists ----------
+$("tabs").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  currentStatus = b.dataset.status;
+  [...$("tabs").children].forEach(x => x.classList.toggle("on", x === b));
+  loadStores();
+});
+
+async function refresh() { await Promise.all([loadStats(), loadStores()]); if (selected) await showStore(selected); }
+
+async function loadStats() {
+  const s = await api("/api/admin/dashboard/summary");
+  $("sWaiting").textContent = s.providersWaitingApproval;
+  $("sApproved").textContent = s.approvedProviders;
+  $("sSuspended").textContent = s.suspendedProviders;
+  $("sBookings").textContent = s.totalBookings;
+}
+
+let storesCache = [];
+async function loadStores() {
+  storesCache = await api("/api/admin/providers" + (currentStatus ? "?status=" + currentStatus : ""));
+  $("stores").innerHTML = storesCache.length
+    ? storesCache.map(p => `
+        <div class="store ${p.providerId === selected ? "active" : ""}" data-id="${p.providerId}">
+          <span><b>${esc(p.providerName)}</b><br><small class="muted">${esc(p.email)}</small></span>
+          <span class="pill ${esc(p.approvalStatus)}">${statusAr[p.approvalStatus] || esc(p.approvalStatus)}</span>
+        </div>`).join("")
+    : `<p class="muted">مفيش محلات هنا.</p>`;
+}
+
+$("stores").addEventListener("click", e => {
+  const row = e.target.closest(".store"); if (!row) return;
+  selected = Number(row.dataset.id);
+  [...$("stores").children].forEach(x => x.classList.toggle("active", x === row));
+  showStore(selected);
+});
+
+// ---------- one store ----------
+async function showStore(id) {
+  let p = storesCache.find(x => x.providerId === id);
+  if (!p) p = (await api("/api/admin/providers")).find(x => x.providerId === id);
+  if (!p) { $("details").innerHTML = `<p class="muted">المحل مش موجود.</p>`; return; }
+  const notes = await api(`/api/admin/providers/${id}/notifications`);
+
+  const st = p.approvalStatus;
+  const needsReason = st === "Pending" || st === "Approved";
+  $("details").innerHTML = `
+    <h3 style="margin-top:0">${esc(p.providerName)} <span class="pill ${esc(st)}">${statusAr[st] || esc(st)}</span></h3>
+    <dl>
+      <dt>الإيميل</dt><dd>${esc(p.email)}</dd>
+      <dt>التليفون</dt><dd>${esc(p.phoneNumber)}</dd>
+      <dt>العنوان</dt><dd>${esc(p.serviceAddress)}</dd>
+      <dt>نوع الخدمة</dt><dd>${esc(p.categoryName)}</dd>
+      <dt>اتسجل</dt><dd>${when(p.createdAt)}</dd>
+      ${p.rejectionReason ? `<dt>سبب الرفض</dt><dd>${esc(p.rejectionReason)}</dd>` : ""}
+      ${p.suspensionReason ? `<dt>سبب الإيقاف</dt><dd>${esc(p.suspensionReason)}</dd>` : ""}
+      <dt>خدمات شغالة</dt><dd>${p.activeServices}</dd>
+      <dt>حجوزات خلصت</dt><dd>${p.completedBookings}</dd>
+    </dl>
+
+    <div class="actions">
+      ${needsReason ? `<input id="reason" placeholder="${st === "Pending" ? "سبب الرفض (لو هترفض)" : "سبب الإيقاف"}" style="flex:1;min-width:180px" />` : ""}
+      ${st === "Pending"   ? `<button class="green" data-act="approve">موافقة</button><button class="red" data-act="reject">رفض</button>` : ""}
+      ${st === "Rejected"  ? `<button class="green" data-act="approve">موافقة (قدّم تاني)</button>` : ""}
+      ${st === "Approved"  ? `<button class="orange" data-act="suspend">إيقاف</button>` : ""}
+      ${st === "Suspended" ? `<button class="green" data-act="reactivate">إعادة تفعيل</button>` : ""}
+    </div>
+
+    <h4>الإشعارات اللي وصلت للمحل</h4>
+    ${notes.length
+      ? notes.map(n => `<div class="notif">${esc(n.message)}<small>${when(n.sentAt)} · ${esc(n.status)}</small></div>`).join("")
+      : `<p class="muted">لسه مفيش إشعارات.</p>`}
+  `;
+
+  $("details").querySelectorAll("button[data-act]").forEach(b => b.onclick = () => act(id, b.dataset.act, b));
+}
+
+async function act(id, action, btn) {
+  const reasonBox = $("reason");
+  const body = (action === "reject" || action === "suspend") ? JSON.stringify({ reason: reasonBox ? reasonBox.value : "" }) : undefined;
+  btn.disabled = true;
+  try {
+    await api(`/api/admin/providers/${id}/${action}`, { method: "POST", body });
+    const done = { approve: "تمت الموافقة على المحل", reject: "تم رفض المحل", suspend: "تم إيقاف المحل", reactivate: "تمت إعادة تفعيل المحل" };
+    show($("actionMsg"), done[action] + "، والإشعار اتبعت لصاحب المحل.", true);
+    await refresh();
+  } catch (err) {
+    show($("actionMsg"), err.message, false);
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>

@@ -1634,6 +1634,12 @@ GO
 -- 1.3 Service_Provider: add "Suspended" status + suspension info
 IF COL_LENGTH(N'dbo.Service_Provider', N'suspension_reason') IS NULL
     ALTER TABLE dbo.Service_Provider ADD suspension_reason NVARCHAR(300) NULL;
+-- store owner login: lock the account for 15 minutes after 5 wrong passwords
+IF COL_LENGTH(N'dbo.Service_Provider', N'failed_login_attempts') IS NULL
+    ALTER TABLE dbo.Service_Provider ADD failed_login_attempts INT NOT NULL
+        CONSTRAINT DF_Service_Provider_failed_logins DEFAULT (0);
+IF COL_LENGTH(N'dbo.Service_Provider', N'locked_until') IS NULL
+    ALTER TABLE dbo.Service_Provider ADD locked_until DATETIME2(0) NULL;
 IF COL_LENGTH(N'dbo.Service_Provider', N'suspended_at') IS NULL
     ALTER TABLE dbo.Service_Provider ADD suspended_at DATETIME2(0) NULL;
 
@@ -1727,6 +1733,13 @@ IF COL_LENGTH(N'dbo.Notification', N'recipient_type') IS NULL
         CONSTRAINT DF_Notification_recipient_type DEFAULT ('Customer');
 IF COL_LENGTH(N'dbo.Notification', N'provider_id') IS NULL
     ALTER TABLE dbo.Notification ADD provider_id INT NULL;
+-- what the notification is about, so the app can open the right page:
+-- notification_type: StoreStatus / Complaint / Booking / NewStore / NewComplaint / ChatMessage
+-- related_id: the provider / complaint / booking / conversation id
+IF COL_LENGTH(N'dbo.Notification', N'notification_type') IS NULL
+    ALTER TABLE dbo.Notification ADD notification_type VARCHAR(30) NULL;
+IF COL_LENGTH(N'dbo.Notification', N'related_id') IS NULL
+    ALTER TABLE dbo.Notification ADD related_id INT NULL;
 GO
 
 IF OBJECT_ID(N'dbo.FK_Notification_Provider', N'F') IS NULL
@@ -3097,7 +3110,7 @@ BEGIN
 
     INSERT INTO dbo.Notification
         (recipient_id, notification_message, notification_status, notification_date,
-         customer_id, recipient_type, provider_id)
+         customer_id, recipient_type, provider_id, notification_type, related_id)
     SELECT i.customer_id,
            CASE i.complaint_status
                 WHEN 'Resolved'
@@ -3106,7 +3119,7 @@ BEGIN
                 ELSE N'Your complaint #' + CAST(i.complaint_id AS NVARCHAR(10))
                      + N' is now being reviewed by our team.'
            END,
-           'Unread', GETDATE(), i.customer_id, 'Customer', NULL
+           'Unread', GETDATE(), i.customer_id, 'Customer', NULL, 'Complaint', i.complaint_id
     FROM inserted AS i
     JOIN deleted AS d ON d.complaint_id = i.complaint_id
     WHERE i.complaint_status <> d.complaint_status
@@ -3124,7 +3137,7 @@ BEGIN
 
     INSERT INTO dbo.Notification
         (recipient_id, notification_message, notification_status, notification_date,
-         customer_id, recipient_type, provider_id)
+         customer_id, recipient_type, provider_id, notification_type, related_id)
     SELECT i.provider_id,
            CASE
                 WHEN i.approval_status = 'Approved' AND d.approval_status = 'Suspended'
@@ -3135,11 +3148,269 @@ BEGIN
                     THEN N'Your store application was rejected. Reason: ' + ISNULL(i.rejection_reason, N'-')
                 ELSE N'Your store has been suspended. Reason: ' + ISNULL(i.suspension_reason, N'-')
            END,
-           'Unread', GETDATE(), NULL, 'Provider', i.provider_id
+           'Unread', GETDATE(), NULL, 'Provider', i.provider_id, 'StoreStatus', i.provider_id
     FROM inserted AS i
     JOIN deleted AS d ON d.provider_id = i.provider_id
     WHERE i.approval_status <> d.approval_status
       AND i.approval_status IN ('Approved', 'Rejected', 'Suspended');
+END;
+GO
+
+
+/* =====================================================================
+   7b) NOTIFICATIONS (the bell in the app) for customers, store owners and admins
+       @user_type is 'Customer', 'Provider' or 'Admin', @user_id is their id
+       (the API takes both from the login token).
+       Unread = any status that is not 'Read' (old rows use 'Sent' / 'Unread').
+   ===================================================================== */
+
+CREATE OR ALTER PROCEDURE dbo.usp_Notification_List
+    @user_type   VARCHAR(20),
+    @user_id     INT,
+    @unread_only BIT = 0,
+    @page        INT = 1,
+    @page_size   INT = 20
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @page IS NULL OR @page < 1 SET @page = 1;
+    IF @page_size IS NULL OR @page_size NOT BETWEEN 1 AND 100 SET @page_size = 20;
+
+    SELECT n.notification_id,
+           n.notification_message AS message,
+           ISNULL(n.notification_status, 'Unread') AS status,
+           CAST(CASE WHEN n.notification_status = 'Read' THEN 1 ELSE 0 END AS BIT) AS is_read,
+           n.notification_date AS sent_at,
+           n.notification_type AS type,
+           n.related_id,
+           COUNT(*) OVER () AS total_count
+    FROM dbo.Notification AS n
+    WHERE ((@user_type = 'Customer' AND n.recipient_type = 'Customer' AND n.customer_id = @user_id)
+        OR (@user_type = 'Provider' AND n.recipient_type = 'Provider' AND n.provider_id = @user_id)
+        OR (@user_type = 'Admin'    AND n.recipient_type = 'Admin'    AND n.recipient_id = @user_id))
+      AND (ISNULL(@unread_only, 0) = 0 OR ISNULL(n.notification_status, '') <> 'Read')
+    ORDER BY n.notification_date DESC, n.notification_id DESC
+    OFFSET (@page - 1) * @page_size ROWS FETCH NEXT @page_size ROWS ONLY;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Notification_UnreadCount
+    @user_type VARCHAR(20),
+    @user_id   INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT COUNT(*) AS unread_count
+    FROM dbo.Notification AS n
+    WHERE ((@user_type = 'Customer' AND n.recipient_type = 'Customer' AND n.customer_id = @user_id)
+        OR (@user_type = 'Provider' AND n.recipient_type = 'Provider' AND n.provider_id = @user_id)
+        OR (@user_type = 'Admin'    AND n.recipient_type = 'Admin'    AND n.recipient_id = @user_id))
+      AND ISNULL(n.notification_status, '') <> 'Read';
+END;
+GO
+
+-- @notification_id = NULL marks ALL of this user's notifications as read
+CREATE OR ALTER PROCEDURE dbo.usp_Notification_MarkRead
+    @user_type       VARCHAR(20),
+    @user_id         INT,
+    @notification_id INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @notification_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dbo.Notification AS n
+        WHERE n.notification_id = @notification_id
+          AND ((@user_type = 'Customer' AND n.recipient_type = 'Customer' AND n.customer_id = @user_id)
+            OR (@user_type = 'Provider' AND n.recipient_type = 'Provider' AND n.provider_id = @user_id)
+            OR (@user_type = 'Admin'    AND n.recipient_type = 'Admin'    AND n.recipient_id = @user_id)))
+    BEGIN
+        -- not found, or it belongs to someone else
+        SELECT CAST(0 AS BIT) AS success, 'NOT_FOUND' AS reason, 0 AS marked;
+        RETURN;
+    END
+
+    UPDATE n
+       SET notification_status = 'Read'
+    FROM dbo.Notification AS n
+    WHERE ((@user_type = 'Customer' AND n.recipient_type = 'Customer' AND n.customer_id = @user_id)
+        OR (@user_type = 'Provider' AND n.recipient_type = 'Provider' AND n.provider_id = @user_id)
+        OR (@user_type = 'Admin'    AND n.recipient_type = 'Admin'    AND n.recipient_id = @user_id))
+      AND (@notification_id IS NULL OR n.notification_id = @notification_id)
+      AND ISNULL(n.notification_status, '') <> 'Read';
+
+    DECLARE @marked INT = @@ROWCOUNT;
+    SELECT CAST(1 AS BIT) AS success, 'OK' AS reason, @marked AS marked;
+END;
+GO
+
+
+-- Bookings: new booking -> the store; status changes -> the customer
+-- (Cancelled goes to both). Works whoever changes the booking (app, SSMS, ...).
+CREATE OR ALTER TRIGGER dbo.trg_Booking_Notify
+ON dbo.Booking
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    -- new booking -> store owner
+    INSERT INTO dbo.Notification
+        (recipient_id, notification_message, notification_status, notification_date,
+         customer_id, recipient_type, provider_id, notification_type, related_id)
+    SELECT i.provider_id,
+           N'New booking #' + CAST(i.booking_id AS NVARCHAR(10)) + N' from ' + ISNULL(c.name, N'a customer')
+             + N': ' + ISNULL(s.name, N'service') + N' on ' + CONVERT(NVARCHAR(10), i.scheduled_date, 23)
+             + N' at ' + LEFT(CONVERT(NVARCHAR(8), i.scheduled_time, 108), 5) + N'.',
+           'Unread', GETDATE(), NULL, 'Provider', i.provider_id, 'Booking', i.booking_id
+    FROM inserted AS i
+    LEFT JOIN deleted AS d ON d.booking_id = i.booking_id
+    LEFT JOIN dbo.Customer AS c ON c.customer_id = i.customer_id
+    LEFT JOIN dbo.Service  AS s ON s.service_id  = i.service_id
+    WHERE d.booking_id IS NULL AND i.is_deleted = 0;
+
+    -- status changed -> customer
+    INSERT INTO dbo.Notification
+        (recipient_id, notification_message, notification_status, notification_date,
+         customer_id, recipient_type, provider_id, notification_type, related_id)
+    SELECT i.customer_id,
+           CASE i.status
+                WHEN 'Accepted'    THEN N'Your booking #' + CAST(i.booking_id AS NVARCHAR(10)) + N' at ' + ISNULL(p.service_name, N'the store')
+                                        + N' was accepted. See you on ' + CONVERT(NVARCHAR(10), i.scheduled_date, 23)
+                                        + N' at ' + LEFT(CONVERT(NVARCHAR(8), i.scheduled_time, 108), 5) + N'.'
+                WHEN 'Rejected'    THEN N'Your booking #' + CAST(i.booking_id AS NVARCHAR(10)) + N' at ' + ISNULL(p.service_name, N'the store')
+                                        + N' was rejected. Reason: ' + ISNULL(i.rejection_reason, N'-')
+                WHEN 'In Progress' THEN N'Work on your car has started (booking #' + CAST(i.booking_id AS NVARCHAR(10)) + N').'
+                WHEN 'Completed'   THEN N'Your booking #' + CAST(i.booking_id AS NVARCHAR(10)) + N' at ' + ISNULL(p.service_name, N'the store')
+                                        + N' is completed. Please rate the service.'
+                ELSE                    N'Your booking #' + CAST(i.booking_id AS NVARCHAR(10)) + N' was cancelled.'
+           END,
+           'Unread', GETDATE(), i.customer_id, 'Customer', NULL, 'Booking', i.booking_id
+    FROM inserted AS i
+    JOIN deleted AS d ON d.booking_id = i.booking_id
+    LEFT JOIN dbo.Service_Provider AS p ON p.provider_id = i.provider_id
+    WHERE i.status <> d.status
+      AND i.status IN ('Accepted', 'Rejected', 'In Progress', 'Completed', 'Cancelled');
+
+    -- cancelled -> store owner too
+    INSERT INTO dbo.Notification
+        (recipient_id, notification_message, notification_status, notification_date,
+         customer_id, recipient_type, provider_id, notification_type, related_id)
+    SELECT i.provider_id,
+           N'Booking #' + CAST(i.booking_id AS NVARCHAR(10)) + N' from ' + ISNULL(c.name, N'a customer') + N' was cancelled.',
+           'Unread', GETDATE(), NULL, 'Provider', i.provider_id, 'Booking', i.booking_id
+    FROM inserted AS i
+    JOIN deleted AS d ON d.booking_id = i.booking_id
+    LEFT JOIN dbo.Customer AS c ON c.customer_id = i.customer_id
+    WHERE i.status = 'Cancelled' AND d.status <> 'Cancelled';
+END;
+GO
+
+-- A store owner signs up (Pending) -> every active admin
+CREATE OR ALTER TRIGGER dbo.trg_Provider_NotifyAdmins
+ON dbo.Service_Provider
+AFTER INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO dbo.Notification
+        (recipient_id, notification_message, notification_status, notification_date,
+         customer_id, recipient_type, provider_id, notification_type, related_id)
+    SELECT a.administrator_id,
+           N'New store request: ' + i.service_name + N' (' + i.email + N') is waiting for approval.',
+           'Unread', GETDATE(), NULL, 'Admin', NULL, 'NewStore', i.provider_id
+    FROM inserted AS i
+    CROSS JOIN dbo.Administrator AS a
+    WHERE i.approval_status = 'Pending' AND a.is_active = 1;
+END;
+GO
+
+-- A customer sends a complaint -> every active admin
+CREATE OR ALTER TRIGGER dbo.trg_Complaint_NotifyAdmins
+ON dbo.Complaint
+AFTER INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO dbo.Notification
+        (recipient_id, notification_message, notification_status, notification_date,
+         customer_id, recipient_type, provider_id, notification_type, related_id)
+    SELECT a.administrator_id,
+           N'New complaint #' + CAST(i.complaint_id AS NVARCHAR(10)) + N' from ' + ISNULL(c.name, N'a customer')
+             + N': ' + LEFT(ISNULL(i.complain_description, N''), 120),
+           'Unread', GETDATE(), NULL, 'Admin', NULL, 'NewComplaint', i.complaint_id
+    FROM inserted AS i
+    LEFT JOIN dbo.Customer AS c ON c.customer_id = i.customer_id
+    CROSS JOIN dbo.Administrator AS a
+    WHERE a.is_active = 1;
+END;
+GO
+
+
+/* =====================================================================
+   7c) STORE OWNER SIGN-UP AND LOGIN (used by the API: POST /api/auth/provider/register
+       and /api/auth/provider/login). Sign-up itself is usp_StoreOwner_Register
+       (store owner file); the API hashes the password with BCrypt first.
+       A store that is Pending / Rejected / Suspended CAN log in (to see its status
+       and the reason), but it does not appear to customers or get bookings.
+   ===================================================================== */
+
+CREATE OR ALTER PROCEDURE dbo.usp_StoreOwner_GetLoginInfo
+    @email VARCHAR(150)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT p.provider_id, p.service_name, p.email, p.password_hash,
+           p.approval_status, p.rejection_reason, p.suspension_reason,
+           p.failed_login_attempts, p.locked_until
+    FROM dbo.Service_Provider AS p
+    WHERE p.email = LOWER(LTRIM(RTRIM(@email)))
+      AND p.is_deleted = 0;
+END;
+GO
+
+-- After each login try: @success = 1 clears the counter; 0 adds one and,
+-- at 5 wrong tries in a row, locks the account for 15 minutes.
+CREATE OR ALTER PROCEDURE dbo.usp_StoreOwner_RecordLoginResult
+    @provider_id INT,
+    @success     BIT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @success = 1
+        UPDATE dbo.Service_Provider
+           SET failed_login_attempts = 0, locked_until = NULL
+         WHERE provider_id = @provider_id;
+    ELSE
+        UPDATE dbo.Service_Provider
+           SET failed_login_attempts = CASE WHEN failed_login_attempts + 1 >= 5 THEN 0
+                                            ELSE failed_login_attempts + 1 END,
+               locked_until = CASE WHEN failed_login_attempts + 1 >= 5
+                                   THEN DATEADD(MINUTE, 15, SYSDATETIME()) ELSE locked_until END
+         WHERE provider_id = @provider_id;
+
+    SELECT failed_login_attempts, locked_until
+    FROM dbo.Service_Provider WHERE provider_id = @provider_id;
+END;
+GO
+
+-- The store's status right now (Pending / Approved / Rejected / Suspended) + reasons
+CREATE OR ALTER PROCEDURE dbo.usp_StoreOwner_GetStatus
+    @provider_id INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT p.provider_id, p.service_name, p.approval_status,
+           p.rejection_reason, p.suspension_reason, p.approved_at, p.suspended_at
+    FROM dbo.Service_Provider AS p
+    WHERE p.provider_id = @provider_id AND p.is_deleted = 0;
 END;
 GO
 
@@ -3188,6 +3459,16 @@ BEGIN
     EXEC dbo.usp_Admin_ResolveComplaint @super, @complaint, N'Refund issued to the customer.';
     SELECT TOP (1) * FROM dbo.Notification WHERE recipient_type = 'Customer' ORDER BY notification_id DESC;
 
+    PRINT '--- store 2 notifications: list, unread count, mark all read (expect unread 0 at the end)';
+    EXEC dbo.usp_Notification_List 'Provider', 2;
+    EXEC dbo.usp_Notification_UnreadCount 'Provider', 2;
+    EXEC dbo.usp_Notification_MarkRead 'Provider', 2;
+    EXEC dbo.usp_Notification_UnreadCount 'Provider', 2;
+
+    PRINT '--- store 2 tries to read a customer notification (expect NOT_FOUND)';
+    DECLARE @cust_note INT = (SELECT TOP (1) notification_id FROM dbo.Notification WHERE recipient_type = 'Customer');
+    EXEC dbo.usp_Notification_MarkRead 'Provider', 2, @cust_note;
+
     PRINT '--- unlock the locked customer (expect OK)';
     EXEC dbo.usp_Admin_UnlockCustomer @super, @locked;
 
@@ -3213,6 +3494,9 @@ GO
    returns one row: success = 0, reason = NOT_ALLOWED / NOT_SUPER_ADMIN.
 
    Login ............ POST /api/auth/admin/login  (uses usp_Admin_GetLoginInfo + BCrypt)
+                      Store owners: POST /api/auth/provider/register, /api/auth/provider/login,
+                      GET /api/auth/provider/status (usp_StoreOwner_GetLoginInfo /
+                      usp_StoreOwner_RecordLoginResult / usp_StoreOwner_GetStatus)
                       Test admins: hossam.admin@carapp.com / dina.admin@carapp.com, password Admin@12345
    Admins ........... usp_Admin_Create, usp_Admin_List, usp_Admin_UpdateProfile,
                       usp_Admin_SetActive (super admin only)
@@ -3231,6 +3515,13 @@ GO
    Complaints ....... usp_Admin_ListComplaints, usp_Admin_GetComplaint,
                       usp_Admin_UpdateComplaintStatus (Open / In Review),
                       usp_Admin_ResolveComplaint
+   Notifications .... (customers, store owners and admins: the bell in the app)
+                      sent by triggers: store status, complaint status, bookings,
+                      new store request + new complaint (admins), chat messages (chat_part.sql)
+                      usp_Notification_List, usp_Notification_UnreadCount,
+                      usp_Notification_MarkRead (one, or all when the id is NULL)
+                      API: GET /api/notifications, GET /api/notifications/unread-count,
+                           PUT /api/notifications/{id}/read, PUT /api/notifications/read-all
    Dashboard ........ usp_Admin_GetDashboard (period) and the views:
                       vw_Admin_DashboardSummary, vw_Admin_BookingsByStatus,
                       vw_Admin_ServiceStats, vw_Admin_ProviderStats,
@@ -3592,6 +3883,18 @@ BEGIN
          OR (@user_type = 'Provider' AND sender_type = 'Customer'));
 
     DECLARE @marked INT = @@ROWCOUNT;
+
+    -- the "new message" notification for this conversation is read too
+    IF COL_LENGTH(N'dbo.Notification', N'notification_type') IS NOT NULL
+        UPDATE dbo.Notification
+           SET notification_status = 'Read'
+         WHERE notification_type = 'ChatMessage'
+           AND related_id = @conversation_id
+           AND recipient_type = @user_type
+           AND ((@user_type = 'Customer' AND customer_id = @user_id)
+             OR (@user_type = 'Provider' AND provider_id = @user_id))
+           AND ISNULL(notification_status, '') <> 'Read';
+
     SELECT CAST(1 AS BIT) AS success, 'OK' AS reason, @marked AS marked_count;
 END;
 GO
@@ -3752,6 +4055,69 @@ BEGIN
             (@c3, 'Customer', 3, N'التنظيف الداخلي بيشمل الشنطة؟', 1, DATEADD(DAY, -1, @now)),
             (@c3, 'Provider', 2, N'أيوه بيشمل الكراسي والدواسات والشنطة.', 0, DATEADD(HOUR, -20, @now));
     END
+END;
+GO
+
+/* =====================================================================
+   5) NOTIFICATION FOR A NEW CHAT MESSAGE
+   One unread "new message" notification per conversation: if there is
+   already one, it is updated (newest text) instead of adding many.
+   Opening the conversation (usp_Chat_MarkAsRead) marks it as read.
+   ===================================================================== */
+CREATE OR ALTER TRIGGER dbo.trg_ChatMessage_Notify
+ON dbo.Chat_Message
+AFTER INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    -- who gets it: the other side of the conversation
+    DECLARE @msg TABLE (conversation_id INT PRIMARY KEY, to_type VARCHAR(10), to_id INT, text NVARCHAR(400));
+
+    INSERT INTO @msg (conversation_id, to_type, to_id, text)
+    SELECT x.conversation_id, x.to_type, x.to_id, x.text
+    FROM (
+        SELECT i.conversation_id,
+               CASE WHEN i.sender_type = 'Customer' THEN 'Provider' ELSE 'Customer' END AS to_type,
+               CASE WHEN i.sender_type = 'Customer' THEN cv.provider_id ELSE cv.customer_id END AS to_id,
+               N'New message from '
+                 + CASE WHEN i.sender_type = 'Customer' THEN ISNULL(c.name, N'a customer')
+                        ELSE ISNULL(p.service_name, N'the store') END
+                 + N': ' + LEFT(i.message_text, 120) AS text,
+               ROW_NUMBER() OVER (PARTITION BY i.conversation_id ORDER BY i.message_id DESC) AS rn
+        FROM inserted AS i
+        JOIN dbo.Chat_Conversation AS cv ON cv.conversation_id = i.conversation_id
+        LEFT JOIN dbo.Customer AS c ON c.customer_id = cv.customer_id
+        LEFT JOIN dbo.Service_Provider AS p ON p.provider_id = cv.provider_id
+    ) AS x
+    WHERE x.rn = 1;
+
+    -- already an unread one for this conversation -> refresh it
+    UPDATE n
+       SET notification_message = m.text, notification_date = GETDATE()
+    FROM dbo.Notification AS n
+    JOIN @msg AS m ON n.notification_type = 'ChatMessage' AND n.related_id = m.conversation_id
+                  AND n.recipient_type = m.to_type
+                  AND ((m.to_type = 'Customer' AND n.customer_id = m.to_id)
+                    OR (m.to_type = 'Provider' AND n.provider_id = m.to_id))
+    WHERE ISNULL(n.notification_status, '') <> 'Read';
+
+    -- otherwise add a new one
+    INSERT INTO dbo.Notification
+        (recipient_id, notification_message, notification_status, notification_date,
+         customer_id, recipient_type, provider_id, notification_type, related_id)
+    SELECT m.to_id, m.text, 'Unread', GETDATE(),
+           CASE WHEN m.to_type = 'Customer' THEN m.to_id END, m.to_type,
+           CASE WHEN m.to_type = 'Provider' THEN m.to_id END,
+           'ChatMessage', m.conversation_id
+    FROM @msg AS m
+    WHERE NOT EXISTS (
+        SELECT 1 FROM dbo.Notification AS n
+        WHERE n.notification_type = 'ChatMessage' AND n.related_id = m.conversation_id
+          AND n.recipient_type = m.to_type
+          AND ((m.to_type = 'Customer' AND n.customer_id = m.to_id)
+            OR (m.to_type = 'Provider' AND n.provider_id = m.to_id))
+          AND ISNULL(n.notification_status, '') <> 'Read');
 END;
 GO
 

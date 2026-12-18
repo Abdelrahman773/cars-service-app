@@ -6,7 +6,8 @@ namespace CarsService.Api.Auth;
 
 /// <summary>
 /// Sign-in endpoints. Admin login is here (Person 4).
-/// Customer and store-owner login/register go in this same controller (Person 1 / 3),
+/// Store owner sign-up / login: ProviderAuthController.cs (Person 4).
+/// Customer login/register go in this same controller (login teammate),
 /// using the same IPasswordHasher and IJwtTokenService. See the example at the bottom.
 /// </summary>
 [ApiController]

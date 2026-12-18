@@ -3,6 +3,7 @@ using CarsService.Api.Ai;
 using CarsService.Api.Auth;
 using CarsService.Api.Chat;
 using CarsService.Api.Data;
+using CarsService.Api.Notifications;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -37,6 +38,9 @@ else
 builder.Services.AddScoped<ReplyAssistant>();
 builder.Services.AddSingleton<AutoReplyQueue>();
 builder.Services.AddHostedService<AutoReplyWorker>();
+
+// Notifications: sends new ones live to /hubs/notifications
+builder.Services.AddHostedService<NotificationPushWorker>();
 
 // Let the React app (Vite dev server) call this API
 var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
@@ -90,6 +94,7 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapHub<ChatHub>("/hubs/chat");
+app.MapHub<NotificationsHub>("/hubs/notifications");
 app.MapGet("/", () => "Cars Service API is running.");
 
 app.Run();
