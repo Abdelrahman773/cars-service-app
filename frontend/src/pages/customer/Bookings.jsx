@@ -1,4 +1,4 @@
-import { Section, GapNotice, Loading, useAsync, Table, Badge, statusTone, money, day } from "../../components/ui.jsx";
+import { ErrorState, Section, GapNotice, Loading, useAsync, Table, Badge, statusTone, money, day } from "../../components/ui.jsx";
 import { CUSTOMER_ENDPOINTS, CUSTOMER_PROCEDURES, listBookings } from "../../customerApi.js";
 
 export default function CustomerBookings() {
@@ -8,7 +8,7 @@ export default function CustomerBookings() {
   return (
     <Section title="My bookings" sub="Everything you booked, newest first.">
       {bookings.loading ? <Loading label="Loading your bookings" /> : null}
-      {!bookings.loading && rows.length > 0 ? (
+      {!bookings.loading && !bookings.error ? (
         <Table
           rows={rows}
           rowKey={(row) => row.bookingId ?? row.booking_id}
@@ -26,13 +26,16 @@ export default function CustomerBookings() {
           ]}
         />
       ) : null}
-      {!bookings.loading && rows.length === 0 ? (
+      {!bookings.loading && bookings.error?.status === 404 ? (
         <GapNotice
           title="Booking endpoints are not in the backend yet"
           endpoints={CUSTOMER_ENDPOINTS.bookings}
           procedures={CUSTOMER_PROCEDURES.bookings}
           error={bookings.error}
         />
+      ) : null}
+      {!bookings.loading && bookings.error && bookings.error.status !== 404 ? (
+        <ErrorState error={bookings.error} onRetry={bookings.reload} />
       ) : null}
     </Section>
   );

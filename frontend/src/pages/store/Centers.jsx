@@ -1,4 +1,4 @@
-import { Section, GapNotice, Loading, useAsync, Table } from "../../components/ui.jsx";
+import { ErrorState, Section, GapNotice, Loading, useAsync, Table } from "../../components/ui.jsx";
 import { STORE_ENDPOINTS, STORE_PROCEDURES, listCenters } from "../../storeApi.js";
 
 export default function Centers() {
@@ -8,7 +8,7 @@ export default function Centers() {
   return (
     <Section title="Centers" sub="The branches customers can drive to.">
       {centers.loading ? <Loading label="Loading your centers" /> : null}
-      {!centers.loading && rows.length > 0 ? (
+      {!centers.loading && !centers.error ? (
         <Table
           rows={rows}
           rowKey={(row) => row.centerId ?? row.center_id ?? row.centerName}
@@ -20,13 +20,16 @@ export default function Centers() {
           ]}
         />
       ) : null}
-      {!centers.loading && rows.length === 0 ? (
+      {!centers.loading && centers.error?.status === 404 ? (
         <GapNotice
           title="The centers endpoints are not in the backend yet"
           endpoints={STORE_ENDPOINTS.centers}
           procedures={STORE_PROCEDURES.centers}
           error={centers.error}
         />
+      ) : null}
+      {!centers.loading && centers.error && centers.error.status !== 404 ? (
+        <ErrorState error={centers.error} onRetry={centers.reload} />
       ) : null}
     </Section>
   );

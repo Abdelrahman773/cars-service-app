@@ -1,4 +1,4 @@
-import { Section, GapNotice, Loading, useAsync, Table } from "../../components/ui.jsx";
+import { ErrorState, Section, GapNotice, Loading, useAsync, Table } from "../../components/ui.jsx";
 import { CUSTOMER_ENDPOINTS, CUSTOMER_PROCEDURES, listVehicles } from "../../customerApi.js";
 
 export default function Vehicles() {
@@ -8,7 +8,7 @@ export default function Vehicles() {
   return (
     <Section title="My cars" sub="Every car on your account.">
       {vehicles.loading ? <Loading label="Loading your cars" /> : null}
-      {!vehicles.loading && rows.length > 0 ? (
+      {!vehicles.loading && !vehicles.error ? (
         <Table
           rows={rows}
           rowKey={(row) => row.vehicleId ?? row.vehicle_id}
@@ -21,13 +21,16 @@ export default function Vehicles() {
           ]}
         />
       ) : null}
-      {!vehicles.loading && rows.length === 0 ? (
+      {!vehicles.loading && vehicles.error?.status === 404 ? (
         <GapNotice
           title="Cars are not served by the backend yet"
           endpoints={CUSTOMER_ENDPOINTS.vehicles}
           procedures={CUSTOMER_PROCEDURES.vehicles}
           error={vehicles.error}
         />
+      ) : null}
+      {!vehicles.loading && vehicles.error && vehicles.error.status !== 404 ? (
+        <ErrorState error={vehicles.error} onRetry={vehicles.reload} />
       ) : null}
     </Section>
   );

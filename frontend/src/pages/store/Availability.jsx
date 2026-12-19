@@ -1,4 +1,4 @@
-import { Section, GapNotice, Loading, useAsync, Table, day } from "../../components/ui.jsx";
+import { ErrorState, Section, GapNotice, Loading, useAsync, Table, day } from "../../components/ui.jsx";
 import { STORE_ENDPOINTS, STORE_PROCEDURES, listAvailability } from "../../storeApi.js";
 
 export default function Availability() {
@@ -8,7 +8,7 @@ export default function Availability() {
   return (
     <Section title="Availability" sub="The free slots customers can book.">
       {slots.loading ? <Loading label="Loading your slots" /> : null}
-      {!slots.loading && rows.length > 0 ? (
+      {!slots.loading && !slots.error ? (
         <Table
           rows={rows}
           rowKey={(row) => row.slotId ?? row.slot_id ?? `${row.slotDate}-${row.slotTime}`}
@@ -19,13 +19,16 @@ export default function Availability() {
           ]}
         />
       ) : null}
-      {!slots.loading && rows.length === 0 ? (
+      {!slots.loading && slots.error?.status === 404 ? (
         <GapNotice
           title="The availability endpoints are not in the backend yet"
           endpoints={STORE_ENDPOINTS.availability}
           procedures={STORE_PROCEDURES.availability}
           error={slots.error}
         />
+      ) : null}
+      {!slots.loading && slots.error && slots.error.status !== 404 ? (
+        <ErrorState error={slots.error} onRetry={slots.reload} />
       ) : null}
     </Section>
   );

@@ -1,4 +1,4 @@
-import { Section, GapNotice, Loading, useAsync, Table, Badge, statusTone, money, day } from "../../components/ui.jsx";
+import { ErrorState, Section, GapNotice, Loading, useAsync, Table, Badge, statusTone, money, day } from "../../components/ui.jsx";
 import { STORE_ENDPOINTS, STORE_PROCEDURES, listBookings } from "../../storeApi.js";
 
 export default function StoreBookings() {
@@ -8,7 +8,7 @@ export default function StoreBookings() {
   return (
     <Section title="Bookings" sub="Accept, start and finish the jobs customers booked.">
       {bookings.loading ? <Loading label="Loading store bookings" /> : null}
-      {!bookings.loading && rows.length > 0 ? (
+      {!bookings.loading && !bookings.error ? (
         <Table
           rows={rows}
           rowKey={(row) => row.bookingId ?? row.booking_id}
@@ -22,13 +22,16 @@ export default function StoreBookings() {
           ]}
         />
       ) : null}
-      {!bookings.loading && rows.length === 0 ? (
+      {!bookings.loading && bookings.error?.status === 404 ? (
         <GapNotice
           title="The store booking endpoints are not in the backend yet"
           endpoints={STORE_ENDPOINTS.bookings}
           procedures={STORE_PROCEDURES.bookings}
           error={bookings.error}
         />
+      ) : null}
+      {!bookings.loading && bookings.error && bookings.error.status !== 404 ? (
+        <ErrorState error={bookings.error} onRetry={bookings.reload} />
       ) : null}
     </Section>
   );
