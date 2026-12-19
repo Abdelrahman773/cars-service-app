@@ -5,6 +5,7 @@ using CarsService.Api.Chat;
 using CarsService.Api.Customer;
 using CarsService.Api.Data;
 using CarsService.Api.Notifications;
+using CarsService.Api.Provider;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,12 +19,16 @@ builder.Services.AddHttpContextAccessor();
 // Database
 builder.Services.AddSingleton<IDbConnectionFactory, SqlConnectionFactory>();
 builder.Services.AddScoped<CustomerDb>();
+builder.Services.AddScoped<CustomerOperationsDb>();
 builder.Services.AddScoped<SqlExecutor>();
 // Sign-in and permissions: JWT, roles, test users, password hashing (Auth/AuthSetup.cs)
 builder.AddAppAuth();
 
 // Admin (Person 4)
 builder.Services.AddScoped<AdminDb>();
+
+// Store owner (ProviderController)
+builder.Services.AddScoped<ProviderDb>();
 
 // Chat
 builder.Services.AddScoped<ChatRepository>();
