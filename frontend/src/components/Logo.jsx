@@ -1,5 +1,3 @@
-// Logo mark: a magnifying glass (تدور, "you'll search") whose lens holds a
-// car with its headlights on, throwing light rays (نور, "we'll light it up").
 export default function Logo({ className = "logo-mark" }) {
   return (
     <svg className={className} viewBox="0 0 64 64" fill="none" aria-hidden="true">
