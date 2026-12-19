@@ -10,7 +10,8 @@ CREATE TABLE Customer (
     email         VARCHAR(150) UNIQUE,
     phone_number  VARCHAR(20)  UNIQUE
 );
-
+ALTER TABLE Customer
+ADD password_hash VARCHAR(255) NOT NULL DEFAULT '';
 
 GO
 
@@ -40,6 +41,23 @@ CREATE TABLE Service_Provider (
     category_id INT NOT NULL,
     FOREIGN KEY (category_id) REFERENCES Service_Category(Category_id)
 );
+
+
+ALTER TABLE Service_Provider
+ADD
+    email VARCHAR(255) NOT NULL DEFAULT '',
+    password_hash VARCHAR(255) NOT NULL DEFAULT '';
+
+
+ALTER TABLE Service_Provider
+ADD account_status VARCHAR(20) NOT NULL
+    CONSTRAINT AccountStatus DEFAULT 'Pending';
+GO
+
+ALTER TABLE Service_Provider
+ADD CONSTRAINT contraint_check
+CHECK (account_status IN ('Pending', 'Active', 'Rejected', 'Suspended'));
+
 
 CREATE TABLE Service_Center  (
     center_id INT IDENTITY(1,1) PRIMARY KEY,

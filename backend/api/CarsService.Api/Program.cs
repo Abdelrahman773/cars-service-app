@@ -2,6 +2,7 @@ using CarsService.Api.Admin;
 using CarsService.Api.Ai;
 using CarsService.Api.Auth;
 using CarsService.Api.Chat;
+using CarsService.Api.Customer;
 using CarsService.Api.Data;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,7 +16,8 @@ builder.Services.AddHttpContextAccessor();
 
 // Database
 builder.Services.AddSingleton<IDbConnectionFactory, SqlConnectionFactory>();
-
+builder.Services.AddScoped<CustomerDb>();
+builder.Services.AddScoped<SqlExecutor>();
 // Sign-in and permissions: JWT, roles, test users, password hashing (Auth/AuthSetup.cs)
 builder.AddAppAuth();
 

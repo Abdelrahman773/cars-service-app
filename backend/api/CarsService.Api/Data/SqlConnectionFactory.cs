@@ -15,9 +15,9 @@ public sealed class SqlConnectionFactory : IDbConnectionFactory
 
     public SqlConnectionFactory(IConfiguration configuration)
     {
-        _connectionString = configuration.GetConnectionString("CarsDb")
+        _connectionString = configuration.GetConnectionString("carservicedb")
             ?? throw new InvalidOperationException(
-                "Connection string 'CarsDb' is missing in appsettings.json.");
+                "Connection string 'carservicedb' is missing in appsettings.json.");
     }
 
     public IDbConnection Create() => new SqlConnection(_connectionString);
