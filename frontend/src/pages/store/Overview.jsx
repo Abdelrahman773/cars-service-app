@@ -58,7 +58,7 @@ export default function StoreOverview({ session }) {
 
       <Section title="Store numbers" sub="Bookings, revenue and today's schedule.">
         {dashboard.loading ? <Loading label="Loading the store dashboard" /> : null}
-        {!dashboard.loading && !dashboard.data ? (
+        {!dashboard.loading && dashboard.error ? (
           <GapNotice
             title="The store dashboard endpoint is not in the backend yet"
             endpoints={STORE_ENDPOINTS.dashboard}

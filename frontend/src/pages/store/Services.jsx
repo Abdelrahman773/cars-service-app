@@ -1,4 +1,4 @@
-import { Section, GapNotice, Loading, useAsync, Table, money } from "../../components/ui.jsx";
+import { ErrorState, Section, GapNotice, Loading, useAsync, Table, money } from "../../components/ui.jsx";
 import { STORE_ENDPOINTS, STORE_PROCEDURES, listServices } from "../../storeApi.js";
 
 export default function Services() {
@@ -8,7 +8,7 @@ export default function Services() {
   return (
     <Section title="Services" sub="What your workshop offers and what it costs.">
       {services.loading ? <Loading label="Loading your services" /> : null}
-      {!services.loading && rows.length > 0 ? (
+      {!services.loading && !services.error ? (
         <Table
           rows={rows}
           rowKey={(row) => row.serviceId ?? row.service_id ?? row.serviceName}
@@ -20,13 +20,16 @@ export default function Services() {
           ]}
         />
       ) : null}
-      {!services.loading && rows.length === 0 ? (
+      {!services.loading && services.error?.status === 404 ? (
         <GapNotice
           title="The services endpoints are not in the backend yet"
           endpoints={STORE_ENDPOINTS.services}
           procedures={STORE_PROCEDURES.services}
           error={services.error}
         />
+      ) : null}
+      {!services.loading && services.error && services.error.status !== 404 ? (
+        <ErrorState error={services.error} onRetry={services.reload} />
       ) : null}
     </Section>
   );
