@@ -1,53 +1,55 @@
 import Logo from "../components/Logo.jsx";
 
-// Dummy landing page. All data below is placeholder until the API is ready
-// (services map to the Service table, centers to Service_Center + Location).
-
-const SERVICES = [
-  { name: "Oil and filter change", note: "Synthetic oil, new filter", duration: "45 min", price: 650 },
-  { name: "Brake inspection and pads", note: "Front or rear axle", duration: "90 min", price: 1800 },
-  { name: "Full diagnostic scan", note: "Engine, ABS, airbag, gearbox", duration: "60 min", price: 400 },
-  { name: "Tyre rotation and balancing", note: "All four wheels", duration: "50 min", price: 500 },
-  { name: "A/C check and recharge", note: "Leak test included", duration: "75 min", price: 950 },
+const DOORS = [
+  {
+    title: "I own a car",
+    text: "Keep your cars, bookings and service history in one account, and message the workshop directly.",
+    href: "#/login",
+    cta: "Customer sign in",
+    alt: { href: "#/register", label: "Create an account" },
+  },
+  {
+    title: "I run a workshop",
+    text: "Publish services, centers, mechanics and free slots. Accept bookings and answer customers from one place.",
+    href: "#/store/login",
+    cta: "Store owner sign in",
+    alt: { href: "#/store/register", label: "Register your store" },
+  },
+  {
+    title: "I manage the platform",
+    text: "Approve stores, follow bookings and complaints, and set the commission rate.",
+    href: "#/admin/login",
+    cta: "Admin sign in",
+    alt: null,
+  },
 ];
 
-const STEPS = [
-  { title: "Add your car", text: "Enter the plate number once. We remember the brand, model and year for every visit." },
-  { title: "Pick a service and a time", text: "See which workshops have a free slot, then book the one that suits you." },
-  { title: "Drop off and track", text: "Get notified when the mechanic starts, and again when your car is ready." },
-];
-
-const CENTERS = [
-  { name: "Maadi branch", area: "Maadi, Cairo", hours: "9:00 to 21:00" },
-  { name: "Sheikh Zayed branch", area: "Sheikh Zayed, Giza", hours: "9:00 to 22:00" },
-  { name: "Nasr City branch", area: "Nasr City, Cairo", hours: "10:00 to 20:00" },
-];
-
-export default function Landing({ session, onSignOut }) {
-  const customer = session?.customer;
+export default function Landing({ session }) {
+  const area =
+    session?.role === "Provider" ? "#/store" : session?.role === "Admin" ? "#/admin" : session?.role === "Customer" ? "#/customer" : null;
 
   return (
     <>
       <header className="nav">
         <a className="brand" href="#/">
           <Logo />
-          <span className="brand-name" lang="ar" dir="rtl">هتدورها هنورها</span>
+          <span className="brand-name" lang="ar" dir="rtl">
+            هتدورها هنورها
+          </span>
         </a>
-        <nav className="nav-links" aria-label="Main">
-          <a href="#services">Services</a>
-          <a href="#how">How it works</a>
-          <a href="#centers">Workshops</a>
-        </nav>
         <div className="nav-actions">
-          {customer ? (
-            <>
-              <span className="nav-user">Hi, {customer.name?.split(" ")[0] ?? "there"}</span>
-              <button className="btn btn-ghost" onClick={onSignOut}>Sign out</button>
-            </>
+          {area ? (
+            <a className="btn btn-solid" href={area}>
+              Open my dashboard
+            </a>
           ) : (
             <>
-              <a className="btn btn-ghost" href="#/login">Log in</a>
-              <a className="btn btn-solid" href="#/register">Create account</a>
+              <a className="btn btn-ghost" href="#/login">
+                Log in
+              </a>
+              <a className="btn btn-solid" href="#/register">
+                Create account
+              </a>
             </>
           )}
         </div>
@@ -56,77 +58,79 @@ export default function Landing({ session, onSignOut }) {
       <main>
         <section className="hero">
           <div className="hero-copy">
-            <h1>Your car, booked in before the engine cools.</h1>
+            <h1>Car service booking, from the first search to the finished job.</h1>
             <p className="lede">
-              Compare local workshops, see real prices and open time slots, and
-              book a service in under a minute.
+              Customers book a workshop, store owners run their centers and slots, and the platform keeps an eye on stores,
+              bookings and commission. Every number you see comes from the API.
             </p>
-            
           </div>
-
-          <aside className="ticket" aria-label="Sample booking">
-            <p className="ticket-title">Tomorrow, 10:30</p>
-            <p className="ticket-main">Brake inspection and pads</p>
+          <aside className="ticket" aria-label="How the three accounts fit together">
+            <p className="ticket-title">One database, three roles</p>
+            <p className="ticket-main">Customer, store owner, admin</p>
             <dl className="ticket-rows">
-              <div><dt>Workshop</dt><dd>Maadi branch</dd></div>
-              <div><dt>Duration</dt><dd>90 min</dd></div>
-              <div><dt>Price</dt><dd>EGP 1,800</dd></div>
-              <div><dt>Status</dt><dd className="pill">Confirmed</dd></div>
+              <div>
+                <dt>Customer</dt>
+                <dd>Cars, bookings, chat</dd>
+              </div>
+              <div>
+                <dt>Store owner</dt>
+                <dd>Services, centers, slots</dd>
+              </div>
+              <div>
+                <dt>Admin</dt>
+                <dd>Approvals, commission</dd>
+              </div>
             </dl>
           </aside>
         </section>
 
-        <section id="services" className="section">
-          <h2>What it costs</h2>
-          <p className="section-sub">Fixed prices, listed up front by every workshop.</p>
-          <ul className="menu-board">
-            {SERVICES.map((s) => (
-              <li key={s.name}>
-                <div>
-                  <strong>{s.name}</strong>
-                  <span>{s.note}</span>
-                </div>
-                <span className="menu-duration">{s.duration}</span>
-                <span className="menu-price">EGP {s.price.toLocaleString()}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section id="how" className="section">
-          <h2>How it works</h2>
-          <ol className="steps">
-            {STEPS.map((s) => (
-              <li key={s.title}>
-                <h3>{s.title}</h3>
-                <p>{s.text}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
-
-        <section id="centers" className="section">
-          <h2>Workshops near you</h2>
+        <section className="section">
+          <h2>Choose your door</h2>
+          <p className="section-sub">Each role signs in with its own account type.</p>
           <div className="centers">
-            {CENTERS.map((c) => (
-              <article key={c.name} className="center">
-                <h3>{c.name}</h3>
-                <p>{c.area}</p>
-                <p className="muted">Open {c.hours}</p>
+            {DOORS.map((door) => (
+              <article key={door.title} className="center">
+                <h3>{door.title}</h3>
+                <p className="muted">{door.text}</p>
+                <p className="door-actions">
+                  <a className="btn btn-solid btn-sm" href={door.href}>
+                    {door.cta}
+                  </a>
+                  {door.alt ? (
+                    <a className="btn btn-ghost btn-sm" href={door.alt.href}>
+                      {door.alt.label}
+                    </a>
+                  ) : null}
+                </p>
               </article>
             ))}
           </div>
         </section>
 
-        <section className="cta">
-          <h2>Ready when your car is.</h2>
-          <a className="btn btn-dark btn-lg" href="#/register">Create a free account</a>
+        <section className="section">
+          <h2>How it works</h2>
+          <ol className="steps">
+            <li>
+              <h3>Search and book</h3>
+              <p>A customer picks a service and a free slot at a workshop that is approved and has availability.</p>
+            </li>
+            <li>
+              <h3>The store runs the job</h3>
+              <p>The store owner accepts the booking, assigns a mechanic and moves it to in progress and then completed.</p>
+            </li>
+            <li>
+              <h3>The platform keeps score</h3>
+              <p>Admins approve stores, resolve complaints and see commission and revenue for any period.</p>
+            </li>
+          </ol>
         </section>
       </main>
 
       <footer className="footer">
-        <span><bdi lang="ar">هتدورها هنورها</bdi> car service</span>
-        <span className="muted">Placeholder content for development</span>
+        <span>
+          <bdi lang="ar">هتدورها هنورها</bdi> car service
+        </span>
+        <span className="muted">CSAI202 database systems project</span>
       </footer>
     </>
   );
