@@ -158,54 +158,6 @@ public sealed class ProviderController : ControllerBase
         ToResult(await _db.RowAsync("dbo.usp_StoreOwner_DeleteCenter", new { provider_id = MeId, center_id = centerId }));
 
     [Authorize(Policy = Policies.ApprovedProvider)]
-    [HttpGet("mechanics")]
-    public async Task<IActionResult> ListMechanics([FromQuery] int? centerId) =>
-        ToResult(await _db.ListAsync("dbo.usp_StoreOwner_ListMechanics", new { provider_id = MeId, center_id = centerId }));
-
-    [Authorize(Policy = Policies.ApprovedProvider)]
-    [HttpPost("mechanics")]
-    public async Task<IActionResult> CreateMechanic([FromBody] MechanicRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(request.MechanicName)
-            || string.IsNullOrWhiteSpace(request.NationalId)
-            || request.CenterId <= 0)
-            return BadRequest(new { message = "Mechanic name, national id and center are required.", reason = "REQUIRED_FIELDS" });
-
-        return ToResult(await _db.RowAsync("dbo.usp_StoreOwner_CreateMechanic", new
-        {
-            provider_id = MeId,
-            center_id = request.CenterId,
-            mechanic_name = request.MechanicName.Trim(),
-            specialization = request.Specialization,
-            national_id = request.NationalId.Trim(),
-            mechanic_address = request.MechanicAddress
-        }));
-    }
-
-    [Authorize(Policy = Policies.ApprovedProvider)]
-    [HttpPut("mechanics/{mechanicId:int}")]
-    public async Task<IActionResult> UpdateMechanic(int mechanicId, [FromBody] MechanicRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(request.MechanicName) || request.CenterId <= 0)
-            return BadRequest(new { message = "Mechanic name and center are required.", reason = "REQUIRED_FIELDS" });
-
-        return ToResult(await _db.RowAsync("dbo.usp_StoreOwner_UpdateMechanic", new
-        {
-            provider_id = MeId,
-            mechanic_id = mechanicId,
-            center_id = request.CenterId,
-            mechanic_name = request.MechanicName.Trim(),
-            specialization = request.Specialization,
-            mechanic_address = request.MechanicAddress
-        }));
-    }
-
-    [Authorize(Policy = Policies.ApprovedProvider)]
-    [HttpDelete("mechanics/{mechanicId:int}")]
-    public async Task<IActionResult> DeleteMechanic(int mechanicId) =>
-        ToResult(await _db.RowAsync("dbo.usp_StoreOwner_DeleteMechanic", new { provider_id = MeId, mechanic_id = mechanicId }));
-
-    [Authorize(Policy = Policies.ApprovedProvider)]
     [HttpGet("availability")]
     public async Task<IActionResult> ListAvailability([FromQuery] DateTime? from, [FromQuery] DateTime? to) =>
         ToResult(await _db.ListAsync("dbo.usp_StoreOwner_ListAvailability", new
@@ -306,7 +258,6 @@ public sealed class ProviderController : ControllerBase
     {
         "UNKNOWN_PROVIDER" => (404, "Store not found."),
         "UNKNOWN_CENTER" => (404, "Center not found."),
-        "UNKNOWN_MECHANIC" => (404, "Mechanic not found."),
         "UNKNOWN_SERVICE" => (404, "Service not found."),
         "UNKNOWN_BOOKING" => (404, "Booking not found."),
         "UNKNOWN_SLOT" => (404, "This time slot was not found."),
@@ -316,7 +267,6 @@ public sealed class ProviderController : ControllerBase
         "HAS_ACTIVE_BOOKINGS" => (409, "This center still has active bookings, so it cannot be closed."),
         "SLOT_EXISTS" => (409, "This slot is already on your availability."),
         "SLOT_BOOKED" => (409, "This slot is booked by a customer, so it cannot be deleted."),
-        "NATIONAL_ID_TAKEN" => (409, "Another mechanic already uses this national id."),
         "DATE_IN_PAST" => (400, "The date is in the past."),
         "INVALID_PRICE" => (400, "The price cannot be negative."),
         "REASON_REQUIRED" => (400, "Write the reason for rejecting the booking."),

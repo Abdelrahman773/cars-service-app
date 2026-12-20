@@ -10,17 +10,10 @@ const DOORS = [
   },
   {
     title: "I run a workshop",
-    text: "Publish services, centers, mechanics and free slots. Accept bookings and answer customers from one place.",
+    text: "Publish services, centers and free hours. Accept bookings and answer customers from one place.",
     href: "#/store/login",
     cta: "Store owner sign in",
     alt: { href: "#/store/register", label: "Register your store" },
-  },
-  {
-    title: "I manage the platform",
-    text: "Approve stores, follow bookings and complaints, and set the commission rate.",
-    href: "#/admin/login",
-    cta: "Admin sign in",
-    alt: null,
   },
 ];
 
@@ -60,13 +53,13 @@ export default function Landing({ session }) {
           <div className="hero-copy">
             <h1>Car service booking, from the first search to the finished job.</h1>
             <p className="lede">
-              Customers book a workshop, store owners run their centers and slots, and the platform keeps an eye on stores,
-              bookings and commission. Every number you see comes from the API.
+              Customers find a workshop, book a free hour and chat with the store. Store owners run their services, centers
+              and hours, and answer every booking from one place.
             </p>
           </div>
-          <aside className="ticket" aria-label="How the three accounts fit together">
-            <p className="ticket-title">One database, three roles</p>
-            <p className="ticket-main">Customer, store owner, admin</p>
+          <aside className="ticket" aria-label="How the two accounts fit together">
+            <p className="ticket-title">One platform, two sides</p>
+            <p className="ticket-main">Car owners and workshops</p>
             <dl className="ticket-rows">
               <div>
                 <dt>Customer</dt>
@@ -76,17 +69,13 @@ export default function Landing({ session }) {
                 <dt>Store owner</dt>
                 <dd>Services, centers, slots</dd>
               </div>
-              <div>
-                <dt>Admin</dt>
-                <dd>Approvals, commission</dd>
-              </div>
             </dl>
           </aside>
         </section>
 
         <section className="section">
           <h2>Choose your door</h2>
-          <p className="section-sub">Each role signs in with its own account type.</p>
+          <p className="section-sub">Car owners and workshops each sign in with their own account.</p>
           <div className="centers">
             {DOORS.map((door) => (
               <article key={door.title} className="center">
@@ -112,15 +101,15 @@ export default function Landing({ session }) {
           <ol className="steps">
             <li>
               <h3>Search and book</h3>
-              <p>A customer picks a service and a free slot at a workshop that is approved and has availability.</p>
+              <p>A customer picks a workshop, a service and a free hour that suits them.</p>
             </li>
             <li>
               <h3>The store runs the job</h3>
-              <p>The store owner accepts the booking, assigns a mechanic and moves it to in progress and then completed.</p>
+              <p>The store owner accepts the booking, starts the work and marks it completed.</p>
             </li>
             <li>
-              <h3>The platform keeps score</h3>
-              <p>Admins approve stores, resolve complaints and see commission and revenue for any period.</p>
+              <h3>Rate the work</h3>
+              <p>When the job is completed, the customer rates the workshop so others can choose well.</p>
             </li>
           </ol>
         </section>

@@ -16,8 +16,10 @@ import {
   sendMessage,
   setAutoReply,
 } from "../chatApi.js";
+import Avatar from "../components/Avatar.jsx";
+import { photoUrlMaybe } from "../lib/photos.js";
 
-export default function ChatPage({ session }) {
+export default function ChatPage({ session, openStoreId }) {
   const isStore = session?.role === "Provider";
   const [conversations, setConversations] = useState([]);
   const [listError, setListError] = useState(null);
@@ -37,6 +39,8 @@ export default function ChatPage({ session }) {
   const [newPeerId, setNewPeerId] = useState("");
   const [opening, setOpening] = useState(false);
   const endRef = useRef(null);
+  const listRef = useRef(null);
+  const [suggesting, setSuggesting] = useState(false);
 
   const loadList = useCallback(() => {
     setLoadingList(true);
@@ -54,6 +58,30 @@ export default function ChatPage({ session }) {
   useEffect(() => {
     loadList();
   }, [loadList]);
+
+  // Came from the "Message" button on a store page (#/customer/chat?store=ID):
+  // open (or reuse) the chat with that store and show it.
+  useEffect(() => {
+    if (isStore || !openStoreId) return undefined;
+    let alive = true;
+    setOpening(true);
+    openConversationWithStore(openStoreId)
+      .then((conversation) => {
+        if (!alive) return;
+        loadList();
+        if (conversation?.conversationId) setActiveId(conversation.conversationId);
+        window.history.replaceState(null, "", "#/customer/chat");
+      })
+      .catch((err) => {
+        if (alive) setListError(err);
+      })
+      .finally(() => {
+        if (alive) setOpening(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [openStoreId, isStore, loadList]);
 
   useEffect(() => {
     if (!isStore) return;
@@ -104,8 +132,11 @@ export default function ChatPage({ session }) {
     };
   }, [activeId, loadList]);
 
+  // keep the newest message in view by scrolling the message box only
+  // (scrollIntoView also scrolled the whole page, which made the page jump)
   useEffect(() => {
-    if (endRef.current) endRef.current.scrollIntoView({ block: "end" });
+    const box = listRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
   }, [messages, aiTyping]);
 
   const submit = async (event) => {
@@ -128,13 +159,17 @@ export default function ChatPage({ session }) {
   };
 
   const askSuggestions = async () => {
-    if (!activeId) return;
+    if (!activeId || suggesting) return;
     setSuggestError("");
+    setSuggestions([]);
+    setSuggesting(true);
     try {
       const rows = await getReplySuggestions(activeId);
       setSuggestions(Array.isArray(rows) ? rows : []);
     } catch (err) {
       setSuggestError(err?.message || "The AI suggestions are not available.");
+    } finally {
+      setSuggesting(false);
     }
   };
 
@@ -175,28 +210,13 @@ export default function ChatPage({ session }) {
     >
       <div className="chat">
         <div className="chat-list">
-          <form className="chat-new" onSubmit={startConversation}>
-            <label className="chat-new-label" htmlFor="newPeer">
-              {isStore ? "Start a chat with a customer id" : "Start a chat with a store id"}
-            </label>
-            <div className="chat-new-row">
-              <input
-                id="newPeer"
-                inputMode="numeric"
-                value={newPeerId}
-                onChange={(event) => setNewPeerId(event.target.value.replace(/[^0-9]/g, ""))}
-                placeholder={isStore ? "customer id" : "store id"}
-              />
-              <button type="submit" className="btn btn-solid btn-sm" disabled={opening || !newPeerId}>
-                Open
-              </button>
-            </div>
-            <p className="hint">
-              {isStore
-                ? "Customers appear here as soon as they write to you."
-                : "The store directory endpoint is not in the backend yet, so a new chat is opened by store id."}
-            </p>
-          </form>
+          {/* No search / "open by id" any more: a customer starts a chat only from the
+              "Message" button on a store page, and a store only replies. */}
+          <p className="hint chat-new">
+            {isStore
+              ? "Customers appear here as soon as they write to you. Only a customer can start a chat."
+              : "To talk to a new workshop, open it from Workshops and press Message."}
+          </p>
 
           {loadingList ? <Loading label="Loading conversations" /> : null}
           {listError ? <ErrorState error={listError} onRetry={loadList} /> : null}
@@ -211,7 +231,15 @@ export default function ChatPage({ session }) {
                     className={`conv-item ${conversation.conversationId === activeId ? "is-active" : ""}`}
                     onClick={() => setActiveId(conversation.conversationId)}
                   >
-                    <span className="conv-name">{name || `Conversation ${conversation.conversationId}`}</span>
+                    <span className="conv-name">
+                      <Avatar
+                        src={isStore ? photoUrlMaybe("customer", conversation.customerId) : photoUrlMaybe("store", conversation.providerId)}
+                        name={name}
+                        size={28}
+                        shape={isStore ? "circle" : "square"}
+                      />
+                      {name || `Conversation ${conversation.conversationId}`}
+                    </span>
                     <span className="conv-last">{conversation.lastMessageText || "No messages yet"}</span>
                     <span className="conv-meta">
                       {conversation.lastMessageAt ? when(conversation.lastMessageAt) : ""}
@@ -248,15 +276,18 @@ export default function ChatPage({ session }) {
               {loadingMessages ? <Loading label="Loading messages" /> : null}
               {messagesError ? <ErrorState error={messagesError} onRetry={() => loadMessages(activeId)} /> : null}
 
-              <ul className="msgs">
+              <ul className="msgs" ref={listRef}>
                 {messages.map((message) => {
-                  const mine = isStore ? message.senderType === "Provider" : message.senderType === "Customer";
+                  // the AI answers for the store, so on the store's screen its messages are on the store's side
+                  const mine = isStore
+                    ? message.senderType === "Provider" || message.senderType === "AI"
+                    : message.senderType === "Customer";
                   const ai = message.senderType === "AI" || message.isAiGenerated;
                   return (
                     <li key={message.messageId} className={`msg ${mine ? "is-mine" : ""} ${ai ? "is-ai" : ""}`}>
                       <p className="msg-text">{message.messageText}</p>
                       <p className="msg-meta">
-                        {ai ? "AI" : message.senderType}
+                        {ai ? (isStore ? "AI for you" : "AI") : mine ? "You" : message.senderType}
                         {message.sentAt ? ` . ${when(message.sentAt)}` : ""}
                       </p>
                     </li>
@@ -269,9 +300,16 @@ export default function ChatPage({ session }) {
 
               {isStore ? (
                 <div className="suggest">
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={askSuggestions}>
-                    Suggest a reply
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={askSuggestions} disabled={suggesting} aria-busy={suggesting}>
+                    {suggesting ? (
+                      <>
+                        <span className="spinner" aria-hidden="true" /> Thinking...
+                      </>
+                    ) : (
+                      "Suggest a reply"
+                    )}
                   </button>
+                  {suggesting ? <span className="muted suggest-wait">The AI is writing 3 replies, this can take a few seconds.</span> : null}
                   {suggestError ? <span className="error">{suggestError}</span> : null}
                   {suggestions.map((suggestion, index) => (
                     <button key={index} type="button" className="suggestion" onClick={() => setDraft(suggestion)}>

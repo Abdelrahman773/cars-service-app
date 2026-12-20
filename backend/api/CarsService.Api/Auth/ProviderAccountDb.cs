@@ -4,7 +4,7 @@ using Dapper;
 
 namespace CarsService.Api.Auth;
 
-/// <summary>Store owner sign-up / login data (procedures in admin_part.sql 7c and the store owner file).</summary>
+/// <summary>Store owner sign-up / login data (procedures in DATABASE.sql).</summary>
 public sealed class ProviderAccountDb
 {
     private readonly IDbConnectionFactory _db;

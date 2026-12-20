@@ -6,7 +6,7 @@ namespace CarsService.Api.Admin;
 
 /// <summary>
 /// Admin endpoints (Person 4). Only signed-in admins can call them.
-/// Each action calls one procedure of admin_part.sql; the logged-in admin's id
+/// Each action calls one procedure of DATABASE.sql (Part 3); the logged-in admin's id
 /// is passed as @acting_admin_id, so nobody can act as another admin.
 /// Errors come back as { "message": "...", "reason": "SQL_REASON" }.
 /// </summary>
@@ -339,7 +339,7 @@ public sealed class AdminController : ControllerBase
         return StatusCode(status, new { message, reason });
     }
 
-    /// <summary>The "reason" values of admin_part.sql -> HTTP status + readable message.</summary>
+    /// <summary>The "reason" values of the admin procedures (DATABASE.sql) -> HTTP status + readable message.</summary>
     private static (int Status, string Message) Describe(string reason) => reason switch
     {
         "NOT_ALLOWED" => (403, "You are not allowed to do this (your admin account may be turned off)."),

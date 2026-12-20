@@ -16,13 +16,6 @@ public sealed record CenterRequest(
     string Area,
     int? UnitNumber);
 
-public sealed record MechanicRequest(
-    int CenterId,
-    string MechanicName,
-    string Specialization,
-    string NationalId,
-    string? MechanicAddress);
-
 public sealed record ServiceRequest(
     string Name,
     string? Description,

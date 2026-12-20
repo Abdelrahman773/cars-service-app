@@ -3,12 +3,32 @@ import Bell from "./Bell.jsx";
 import { clearSession } from "../api.js";
 import { disconnectChat } from "../chatApi.js";
 import { disconnectNotifications } from "../notificationsApi.js";
+import { useEffect, useState } from "react";
+import Avatar from "./Avatar.jsx";
+import { getMyPhoto, photoUrl } from "../lib/photos.js";
 
 const ROLE_LABEL = { Customer: "Customer", Provider: "Store owner", Admin: "Admin" };
 
 export default function Shell({ session, links, current, children, onSignOut }) {
   const role = session?.role;
   const user = session?.user || {};
+  const [photo, setPhoto] = useState(null);
+
+  // the store photo next to the store name (store owners only)
+  useEffect(() => {
+    if (role !== "Provider") return undefined;
+    let alive = true;
+    const load = () =>
+      getMyPhoto()
+        .then((p) => alive && setPhoto(p?.hasPhoto ? photoUrl(p.kind, p.id, p.version) : null))
+        .catch(() => alive && setPhoto(null));
+    load();
+    window.addEventListener("photo-changed", load);
+    return () => {
+      alive = false;
+      window.removeEventListener("photo-changed", load);
+    };
+  }, [role]);
 
   const signOut = async () => {
     clearSession();
@@ -36,7 +56,10 @@ export default function Shell({ session, links, current, children, onSignOut }) 
           ))}
         </nav>
         <div className="side-foot">
-          <p className="side-user">{user.name || user.email || "Signed in"}</p>
+          <p className="side-user">
+            {role === "Provider" ? <Avatar src={photo} name={user.name || user.email} size={34} shape="square" /> : null}
+            <span>{user.name || user.email || "Signed in"}</span>
+          </p>
           <button type="button" className="btn btn-ghost btn-sm side-signout" onClick={signOut}>
             Sign out
           </button>

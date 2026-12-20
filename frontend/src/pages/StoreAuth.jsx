@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import Logo from "../components/Logo.jsx";
 import { Field } from "../components/ui.jsx";
 import { ApiError, listStoreCategories, loginStore, registerStore } from "../api.js";
+import PhotoPicker from "../components/PhotoPicker.jsx";
+import { uploadMyPhoto } from "../lib/photos.js";
+
+const ADMIN_DOOR = "####";
 
 const EMPTY = {
   serviceName: "",
@@ -33,8 +37,16 @@ export default function StoreAuth({ mode, onAuthed }) {
     setError("");
   };
 
+  const [photo, setPhoto] = useState(null); // optional picture chosen while registering
+
   const submit = async (event) => {
     event.preventDefault();
+    // Hidden door to the admin sign-in: "####" in both the email and the password fields.
+    // The admin page is not linked anywhere for normal users; it still needs a real admin account.
+    if (!isRegister && values.email.trim() === ADMIN_DOOR && values.password === ADMIN_DOOR) {
+      window.location.hash = "#/admin/login";
+      return;
+    }
     if (isRegister && values.password !== values.confirm) {
       setError("Passwords do not match.");
       return;
@@ -53,6 +65,10 @@ export default function StoreAuth({ mode, onAuthed }) {
             description: values.description.trim() || null,
           })
         : await loginStore(values.email.trim(), values.password);
+      if (isRegister && photo) {
+        // the account exists now; the picture is optional, so a failed upload does not stop the sign-up
+        await uploadMyPhoto(photo).catch(() => undefined);
+      }
       onAuthed(session);
       window.location.hash = "#/store";
     } catch (err) {
@@ -147,6 +163,9 @@ export default function StoreAuth({ mode, onAuthed }) {
               <Field id="description" label="Description (optional)">
                 <textarea id="description" value={values.description} onChange={set("description")} rows={3} maxLength={500} />
               </Field>
+              <div className="field">
+                <PhotoPicker name={values.serviceName || "Store"} label="Store photo (optional)" shape="square" onPick={setPhoto} busy={busy} />
+              </div>
             </>
           ) : null}
 

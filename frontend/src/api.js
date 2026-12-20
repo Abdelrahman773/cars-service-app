@@ -2,6 +2,16 @@ export const API_URL = (import.meta.env.VITE_API_URL || "https://localhost:7277"
 
 const SESSION_KEY = "carservice.session";
 
+// The sign-in is kept per browser tab (sessionStorage), so one tab can be a customer,
+// another a store owner and another an admin, and each tab always acts as its own user.
+// The old shared copy in localStorage is removed so it cannot leak into other tabs.
+const store = window.sessionStorage;
+try {
+  window.localStorage.removeItem(SESSION_KEY);
+} catch {
+  // storage blocked: nothing to clean
+}
+
 export class ApiError extends Error {
   constructor(message, { status = 0, fieldErrors = {} } = {}) {
     super(message);
@@ -13,7 +23,7 @@ export class ApiError extends Error {
 
 export function getSession() {
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
+    const raw = store.getItem(SESSION_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -22,8 +32,8 @@ export function getSession() {
 
 export function saveSession(session) {
   try {
-    if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    else localStorage.removeItem(SESSION_KEY);
+    if (session) store.setItem(SESSION_KEY, JSON.stringify(session));
+    else store.removeItem(SESSION_KEY);
   } catch {
     return;
   }

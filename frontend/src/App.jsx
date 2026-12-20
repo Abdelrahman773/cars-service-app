@@ -4,15 +4,18 @@ import CustomerAuth from "./pages/CustomerAuth.jsx";
 import StoreAuth from "./pages/StoreAuth.jsx";
 import AdminAuth from "./pages/AdminAuth.jsx";
 import Shell from "./components/Shell.jsx";
-import CustomerOverview from "./pages/customer/Overview.jsx";
+import CustomerLayout from "./components/CustomerLayout.jsx";
+import FindWorkshop from "./pages/customer/FindWorkshop.jsx";
+import StorePage from "./pages/customer/StorePage.jsx";
+import CustomerProfile from "./pages/customer/Profile.jsx";
 import Vehicles from "./pages/customer/Vehicles.jsx";
 import CustomerBookings from "./pages/customer/Bookings.jsx";
 import StoreOverview from "./pages/store/Overview.jsx";
 import Services from "./pages/store/Services.jsx";
 import Centers from "./pages/store/Centers.jsx";
-import Mechanics from "./pages/store/Mechanics.jsx";
 import Availability from "./pages/store/Availability.jsx";
 import StoreBookings from "./pages/store/Bookings.jsx";
+import StoreReviews from "./pages/store/Reviews.jsx";
 import AdminOverview from "./pages/admin/Overview.jsx";
 import Providers from "./pages/admin/Providers.jsx";
 import Customers from "./pages/admin/Customers.jsx";
@@ -26,7 +29,7 @@ import { getSession } from "./api.js";
 
 const LINKS = {
   Customer: [
-    { href: "#/customer", label: "Overview" },
+    { href: "#/customer", label: "Find a workshop" },
     { href: "#/customer/vehicles", label: "My cars" },
     { href: "#/customer/bookings", label: "Bookings" },
     { href: "#/customer/chat", label: "Messages" },
@@ -36,9 +39,9 @@ const LINKS = {
     { href: "#/store", label: "Overview" },
     { href: "#/store/services", label: "Services" },
     { href: "#/store/centers", label: "Centers" },
-    { href: "#/store/mechanics", label: "Mechanics" },
     { href: "#/store/availability", label: "Availability" },
     { href: "#/store/bookings", label: "Bookings" },
+    { href: "#/store/reviews", label: "Reviews" },
     { href: "#/store/chat", label: "Messages" },
     { href: "#/store/notifications", label: "Notifications" },
   ],
@@ -55,17 +58,18 @@ const LINKS = {
 };
 
 const PAGES = {
-  "/customer": CustomerOverview,
+  "/customer": FindWorkshop,
   "/customer/vehicles": Vehicles,
+  "/customer/profile": CustomerProfile,
   "/customer/bookings": CustomerBookings,
   "/customer/chat": ChatPage,
   "/customer/notifications": NotificationsPage,
   "/store": StoreOverview,
   "/store/services": Services,
   "/store/centers": Centers,
-  "/store/mechanics": Mechanics,
   "/store/availability": Availability,
   "/store/bookings": StoreBookings,
+  "/store/reviews": StoreReviews,
   "/store/chat": ChatPage,
   "/store/notifications": NotificationsPage,
   "/admin": AdminOverview,
@@ -83,7 +87,8 @@ const LOGIN_ROUTE = { Customer: "#/login", Provider: "#/store/login", Admin: "#/
 function useRoute() {
   const read = () => {
     const raw = window.location.hash.replace(/^#/, "") || "/";
-    return raw.replace(/\/+$/, "") || "/";
+    const path = raw.split("?")[0];
+    return path.replace(/\/+$/, "") || "/";
   };
   const [route, setRoute] = useState(read);
   useEffect(() => {
@@ -141,11 +146,29 @@ export default function App() {
     return <StoreAuth mode={route === "/store/register" ? "register" : "login"} onAuthed={setSession} />;
   if (route === "/admin/login") return <AdminAuth onAuthed={setSession} />;
 
-  const Page = PAGES[route];
+  // a store page for customers: #/customer/shop/{providerId}
+  const shop = route.match(/^\/customer\/shop\/(\d+)$/);
+  const Page = shop ? StorePage : PAGES[route];
   if (!Page) return <Landing session={session} />;
 
   const role = route.startsWith("/store") ? "Provider" : route.startsWith("/admin") ? "Admin" : "Customer";
   if (!session || session.role !== role) return <Gate role={role} />;
+
+  if (role === "Customer") {
+    // workshops + store page: navbar only; everything else is the dashboard (navbar + left menu)
+    const dashboard = !shop && route !== "/customer";
+    const query = new URLSearchParams(window.location.hash.split("?")[1] || "");
+    return (
+      <CustomerLayout session={session} current={shop ? "#/customer" : `#${route}`} dashboard={dashboard} onSignOut={signedOut}>
+        <Page
+          key={`${route}?${query.get("store") || ""}`}
+          session={session}
+          shopId={shop ? Number(shop[1]) : undefined}
+          openStoreId={route === "/customer/chat" && Number(query.get("store")) > 0 ? Number(query.get("store")) : undefined}
+        />
+      </CustomerLayout>
+    );
+  }
 
   return (
     <Shell session={session} links={LINKS[role]} current={`#${route}`} onSignOut={signedOut}>

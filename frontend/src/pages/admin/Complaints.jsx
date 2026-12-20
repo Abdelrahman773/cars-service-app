@@ -62,25 +62,31 @@ export default function Complaints() {
       label: "Actions",
       render: (row) => {
         const id = idOf(row);
+        // Open -> In Review -> Resolved: only show the steps that are still possible
+        const current = row.complaintStatus ?? row.complaint_status ?? "Open";
         return (
           <div className="row-actions">
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => open(id)}>
-              Open
+              View details
             </button>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => run(() => updateComplaintStatus(id, "In Review"), `Complaint ${id} moved to In Review.`)}>
-              In review
-            </button>
-            <button
-              type="button"
-              className="btn btn-solid btn-sm"
-              disabled={busy}
-              onClick={() => {
-                const note = window.prompt("How was this complaint resolved?");
-                if (note) run(() => resolveComplaint(id, note), `Complaint ${id} resolved.`);
-              }}
-            >
-              Resolve
-            </button>
+            {current === "Open" ? (
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => run(() => updateComplaintStatus(id, "In Review"), `Complaint ${id} moved to In Review.`)}>
+                In review
+              </button>
+            ) : null}
+            {current !== "Resolved" ? (
+              <button
+                type="button"
+                className="btn btn-solid btn-sm"
+                disabled={busy}
+                onClick={() => {
+                  const note = window.prompt("How was this complaint resolved?");
+                  if (note) run(() => resolveComplaint(id, note), `Complaint ${id} resolved.`);
+                }}
+              >
+                Resolve
+              </button>
+            ) : null}
           </div>
         );
       },

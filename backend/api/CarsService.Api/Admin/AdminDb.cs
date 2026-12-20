@@ -19,7 +19,7 @@ public sealed record DbOutcome(bool Ok, string? Reason, object? Data)
 public sealed record ResultSet(string Name, bool SingleRow = false);
 
 /// <summary>
-/// Calls the procedures and views of admin_part.sql.
+/// Calls the admin procedures and views of DATABASE.sql (Part 3).
 /// Rows come back as JSON objects with camelCase names (customer_id -> customerId),
 /// so the front end gets the same names as the SQL columns.
 /// </summary>
@@ -141,7 +141,7 @@ public sealed class AdminDb
     }
 }
 
-/// <summary>The dashboard views in admin_part.sql.</summary>
+/// <summary>The dashboard views in DATABASE.sql.</summary>
 public enum AdminView
 {
     vw_Admin_DashboardSummary,
