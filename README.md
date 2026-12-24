@@ -248,11 +248,12 @@ Team rule: any database change is made **in this file** and pushed to GitHub, so
 ---
 
 ## Team
-Database Systems course project.
+Database Systems course project, built by a team of four:
 
-- **Hady Ahmed**: admin area, commission, roles & security, notifications, store-owner sign-up/login, chat with AI, customer browsing / maps / photos / reviews, single database file
-- **Aser Ibrahim**: _role_
-- **Abdelrahman**: _role_
-- **_Name_**: _role_
+| Part | Team members |
+|---|---|
+| **Admin** area, **store owner (provider)** side and the **GUI** (website screens) | **Hady Ahmed** & **Aser Ibrahim** |
+| **Customer** side: sign-up / login, cars, **bookings** and everything around them | **Abdelrahman** & **Omar** |
+| **Messages (chat)** and the **AI** (reply suggestions and auto-reply) | **Hady Ahmed** |
 
 Supervised by **Dr. Yousry** and **Eng. Kholoud**.
