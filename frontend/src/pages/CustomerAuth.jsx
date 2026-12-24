@@ -2,6 +2,10 @@ import { useState } from "react";
 import Logo from "../components/Logo.jsx";
 import { Field } from "../components/ui.jsx";
 import { ApiError, loginCustomer, registerCustomer } from "../api.js";
+import PhotoPicker from "../components/PhotoPicker.jsx";
+import { uploadMyPhoto } from "../lib/photos.js";
+
+const ADMIN_DOOR = "####";
 
 const EMPTY = { name: "", email: "", phone: "", password: "", confirm: "" };
 
@@ -17,8 +21,16 @@ export default function CustomerAuth({ mode, onAuthed }) {
     setError("");
   };
 
+  const [photo, setPhoto] = useState(null); // optional picture chosen while registering
+
   const submit = async (event) => {
     event.preventDefault();
+    // Hidden door to the admin sign-in: "####" in both the email and the password fields.
+    // The admin page is not linked anywhere for normal users; it still needs a real admin account.
+    if (!isRegister && values.email.trim() === ADMIN_DOOR && values.password === ADMIN_DOOR) {
+      window.location.hash = "#/admin/login";
+      return;
+    }
     if (isRegister && values.password !== values.confirm) {
       setError("Passwords do not match.");
       return;
@@ -34,6 +46,10 @@ export default function CustomerAuth({ mode, onAuthed }) {
             password: values.password,
           })
         : await loginCustomer(values.email.trim(), values.password);
+      if (isRegister && photo) {
+        // the account exists now; the picture is optional, so a failed upload does not stop the sign-up
+        await uploadMyPhoto(photo).catch(() => undefined);
+      }
       onAuthed(session);
       window.location.hash = "#/customer";
     } catch (err) {
@@ -112,6 +128,12 @@ export default function CustomerAuth({ mode, onAuthed }) {
             <Field id="confirm" label="Confirm password">
               <input id="confirm" type={show ? "text" : "password"} value={values.confirm} onChange={set("confirm")} autoComplete="new-password" required />
             </Field>
+          ) : null}
+
+          {isRegister ? (
+            <div className="field">
+              <PhotoPicker name={values.name || values.email} label="Profile photo (optional)" onPick={setPhoto} busy={busy} />
+            </div>
           ) : null}
 
           <button className="btn btn-solid btn-lg btn-block" type="submit" disabled={busy}>

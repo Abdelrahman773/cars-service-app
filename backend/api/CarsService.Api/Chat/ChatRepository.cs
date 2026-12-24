@@ -6,7 +6,7 @@ using Dapper;
 namespace CarsService.Api.Chat;
 
 /// <summary>
-/// Calls the chat procedures in chat_part.sql. One method per procedure.
+/// Calls the chat procedures in DATABASE.sql (Part 4). One method per procedure.
 /// </summary>
 public sealed class ChatRepository
 {

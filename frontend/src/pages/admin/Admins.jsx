@@ -99,15 +99,15 @@ export default function Admins() {
       </Section>
 
       <Section title="Add an administrator">
-        <form className="form-grid" onSubmit={submit}>
+        <form className="form-grid" onSubmit={submit} autoComplete="off">
           <Field id="adminName" label="Name">
             <input id="adminName" value={values.adminName} onChange={(event) => setValues({ ...values, adminName: event.target.value })} required />
           </Field>
           <Field id="email" label="Email">
-            <input id="email" type="email" value={values.email} onChange={(event) => setValues({ ...values, email: event.target.value })} required />
+            <input id="email" type="email" autoComplete="off" value={values.email} onChange={(event) => setValues({ ...values, email: event.target.value })} required />
           </Field>
-          <Field id="password" label="Password" hint="At least 8 characters.">
-            <input id="password" type="password" value={values.password} onChange={(event) => setValues({ ...values, password: event.target.value })} minLength={8} required />
+          <Field id="password" label="Password">
+            <input id="password" type="password" autoComplete="new-password" placeholder="At least 8 characters" value={values.password} onChange={(event) => setValues({ ...values, password: event.target.value })} minLength={8} required />
           </Field>
           <label className="check">
             <input type="checkbox" checked={values.isSuperAdmin} onChange={(event) => setValues({ ...values, isSuperAdmin: event.target.checked })} />

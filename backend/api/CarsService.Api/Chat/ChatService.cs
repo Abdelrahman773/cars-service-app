@@ -64,6 +64,13 @@ public sealed class ChatService
                 return ServiceResult<ConversationDetails>.Fail(400, "Send customerId to open a chat with a customer.");
             customerId = cid;
             providerId = me.Id;
+
+            // A store owner cannot start a new chat: only the customer can.
+            // The store can still open a chat that the customer already started.
+            var mine = await _repo.ListConversationsAsync(me);
+            if (!mine.Any(c => c.CustomerId == cid))
+                return ServiceResult<ConversationDetails>.Fail(403,
+                    "Only the customer can start a chat. You can reply to chats that customers started.");
         }
 
         var result = await _repo.OpenConversationAsync(customerId, providerId);

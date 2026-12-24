@@ -1,2 +1,5 @@
 dist
 .env
+# local secrets (Google Maps key from set-maps-key.bat)
+.env.local
+*.local

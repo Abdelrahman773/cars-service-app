@@ -47,3 +47,19 @@ export const createComplaint = (body) => request("POST", "/api/customer/complain
 export const listCategories = () => request("GET", "/api/auth/provider/categories");
 export const listServicesByCategory = (categoryId) => request("GET", `/api/services/category/${categoryId}`);
 export const getService = (serviceId) => request("GET", `/api/services/${serviceId}`);
+
+// Browse stores (CustomerBrowseController) - the "Find a workshop" page and the store page
+function browse(path, params) {
+  return withQuery(`/api/customer/browse${path}`, params);
+}
+export const browseProviders = (params) => browse("/providers", params);
+export const browseCities = () => browse("/cities");
+export const browseProvider = (providerId) => browse(`/providers/${providerId}`);
+export const browseFreeSlots = (providerId, date) => browse(`/providers/${providerId}/slots`, { date });
+
+// Reviews (CustomerBrowseController): rate a completed booking once, and read my reviews
+export const rateBooking = (bookingId, body) => request("POST", `/api/customer/browse/bookings/${bookingId}/review`, body);
+export const listMyReviews = () => request("GET", "/api/customer/browse/my-reviews");
+
+// Map: every open branch of every approved store, with its place and photo (StoreMapController)
+export const browseCentersMap = () => request("GET", "/api/customer/browse/centers-map");

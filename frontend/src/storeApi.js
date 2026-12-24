@@ -5,7 +5,6 @@ export const STORE_ENDPOINTS = {
   dashboard: "GET /api/provider/dashboard",
   services: "GET|POST /api/provider/services and PUT|DELETE /api/provider/services/{serviceId}",
   centers: "GET|POST /api/provider/centers and PUT|DELETE /api/provider/centers/{centerId}",
-  mechanics: "GET|POST /api/provider/mechanics and PUT|DELETE /api/provider/mechanics/{mechanicId}",
   availability: "GET|POST /api/provider/availability and DELETE /api/provider/availability/{slotId}",
   bookings: "GET /api/provider/bookings and POST /api/provider/bookings/{bookingId}/accept|reject|start|complete",
   reviews: "GET /api/provider/reviews",
@@ -17,7 +16,6 @@ export const STORE_PROCEDURES = {
   dashboard: "usp_StoreOwner_GetDashboard",
   services: "usp_StoreOwner_ListServices / CreateService / UpdateService / DeleteService",
   centers: "usp_StoreOwner_ListCenters / CreateCenter / UpdateCenter / DeleteCenter",
-  mechanics: "usp_StoreOwner_ListMechanics / CreateMechanic / UpdateMechanic / DeleteMechanic",
   availability: "usp_StoreOwner_ListAvailability / AddAvailabilitySlot / AddAvailabilityWeek / DeleteAvailabilitySlot",
   bookings: "usp_StoreOwner_ListBookings / GetBooking / AcceptBooking / RejectBooking / StartBooking / CompleteBooking",
   reviews: "usp_StoreOwner_ListReviews",
@@ -38,12 +36,14 @@ export const createCenter = (body) => request("POST", "/api/provider/centers", b
 export const updateCenter = (centerId, body) => request("PUT", `/api/provider/centers/${centerId}`, body);
 export const deleteCenter = (centerId) => request("DELETE", `/api/provider/centers/${centerId}`);
 
-export const listMechanics = () => request("GET", "/api/provider/mechanics");
-export const createMechanic = (body) => request("POST", "/api/provider/mechanics", body);
-export const updateMechanic = (mechanicId, body) => request("PUT", `/api/provider/mechanics/${mechanicId}`, body);
-export const deleteMechanic = (mechanicId) => request("DELETE", `/api/provider/mechanics/${mechanicId}`);
-
-export const listAvailability = () => request("GET", "/api/provider/availability");
+// { from: "yyyy-mm-dd", to: "yyyy-mm-dd" } (both optional: today + 13 days)
+export const listAvailability = (params = {}) => {
+  const query = new URLSearchParams();
+  if (params.from) query.set("from", params.from);
+  if (params.to) query.set("to", params.to);
+  const suffix = query.toString() ? `?${query}` : "";
+  return request("GET", `/api/provider/availability${suffix}`);
+};
 export const addAvailabilitySlot = (body) => request("POST", "/api/provider/availability", body);
 export const deleteAvailabilitySlot = (slotId) => request("DELETE", `/api/provider/availability/${slotId}`);
 
@@ -63,3 +63,15 @@ export const completeBooking = (bookingId) => request("POST", `/api/provider/boo
 
 export const listReviews = () => request("GET", "/api/provider/reviews");
 export const getDaySchedule = (date) => request("GET", `/api/provider/schedule?date=${encodeURIComponent(date)}`);
+
+// Opening hours, open by default 9 AM - 10 PM (StoreHoursController)
+export const getHours = (date) => request("GET", `/api/provider/hours?date=${encodeURIComponent(date)}`);
+export const setHour = (body) => request("PUT", "/api/provider/hours", body);
+
+// Map + photos for my branches (StoreMapController)
+export const getMyCentersMap = () => request("GET", "/api/provider/centers/map");
+export const setCenterLocation = (centerId, place) =>
+  request("PUT", `/api/provider/centers/${centerId}/location`, {
+    latitude: place ? place.lat : null,
+    longitude: place ? place.lng : null,
+  });
